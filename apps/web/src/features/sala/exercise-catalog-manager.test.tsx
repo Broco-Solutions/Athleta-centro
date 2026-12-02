@@ -4,14 +4,14 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
 import { ExerciseCatalogManager } from './exercise-catalog-manager';
-import type { ExerciseDefinition } from './routine-editor';
+import type { ExerciseDefinitionResponseDto } from '@athleta/api-client';
 
 const base = 'http://localhost:3000/api/sala/exercise-definitions';
-const squat: ExerciseDefinition = { id: 'squat', name: 'Sentadilla búlgara', primaryMuscle: 'Cuádriceps', description: 'Fuerza unilateral para fútbol y hockey.', isActive: true };
-const plank: ExerciseDefinition = { id: 'plank', name: 'Plancha', primaryMuscle: null, description: null, isActive: true };
+const squat: ExerciseDefinitionResponseDto = { id: 'squat', name: 'Sentadilla búlgara', primaryMuscle: 'Cuádriceps', description: 'Fuerza unilateral para fútbol y hockey.', isActive: true, requiresWeight: null };
+const plank: ExerciseDefinitionResponseDto = { id: 'plank', name: 'Plancha', primaryMuscle: null, description: null, isActive: true, requiresWeight: null };
 const server = setupServer();
 const nativeFetch = globalThis.fetch;
-let definitions: ExerciseDefinition[];
+let definitions: ExerciseDefinitionResponseDto[];
 let writes: Array<{ method: string; id?: string; body: unknown; csrf: string | null }>;
 
 beforeAll(() => {
@@ -24,13 +24,13 @@ beforeEach(() => {
     http.get('http://localhost:3000/api/sala/movement-patterns', () => HttpResponse.json({ data: [{ id: 'pattern', name: 'Empuje' }] })),
     http.get(base, () => HttpResponse.json({ data: definitions })),
     http.post(base, async ({ request }) => {
-      const body = await request.json() as { name: string; primaryMuscle: string; description: string };
+      const body = await request.json() as { name: string; primaryMuscle: string; description: string; youtubeVideoUrl?: string | null };
       writes.push({ method: 'POST', body, csrf: request.headers.get('x-csrf-token') });
-      const created = { ...body, id: 'new', isActive: true }; definitions = [...definitions, created];
+      const created = { ...body, id: 'new', isActive: true, requiresWeight: null }; definitions = [...definitions, created];
       return HttpResponse.json({ data: created }, { status: 201 });
     }),
     http.patch(`${base}/:id`, async ({ params, request }) => {
-      const body = await request.json() as { name: string; primaryMuscle: string; description: string };
+      const body = await request.json() as { name: string; primaryMuscle: string; description: string; youtubeVideoUrl?: string | null };
       writes.push({ method: 'PATCH', id: String(params.id), body, csrf: request.headers.get('x-csrf-token') });
       definitions = definitions.map(item => item.id === params.id ? { ...item, ...body } : item);
       return HttpResponse.json({ data: definitions.find(item => item.id === params.id) });
@@ -300,7 +300,7 @@ it('hides pattern administration actions in read-only mode', async () => {
 });
 
 it('paginates hundreds of active exercises and combines pattern and text filters', async () => {
-  definitions = Array.from({ length: 125 }, (_, index) => ({ id: String(index), name: 'Ejercicio ' + String(index).padStart(3, '0'), isActive: true, movementPatternId: index < 110 ? 'pattern' : null }));
+  definitions = Array.from({ length: 125 }, (_, index) => ({ id: String(index), name: 'Ejercicio ' + String(index).padStart(3, '0'), primaryMuscle: null, description: null, isActive: true, requiresWeight: null, movementPatternId: index < 110 ? 'pattern' : null }));
   renderCatalog(); await screen.findByText('125 resultados');
   const list = () => within(screen.getByRole('list', { name: 'Ejercicios disponibles' }));
   expect(list().getAllByRole('listitem')).toHaveLength(10);
@@ -317,4 +317,133 @@ it('paginates hundreds of active exercises and combines pattern and text filters
   expect(screen.getByText('11 resultados')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Sin patrón 15' }));
   expect(screen.getByText('0 resultados')).toBeVisible();
+});
+
+describe('YouTube videos in the catalog', () => {
+  const videoField = () => screen.getByRole('textbox', { name: 'Video de YouTube (opcional)' });
+  const videoFilter = () => screen.getByRole('combobox', { name: 'Video' });
+  const preview = () => screen.getByRole('button', { name: 'Previsualizar video' });
+  const iframeTitle = 'Previsualización del video de YouTube';
+  const originalVideo = 'https://www.youtube.com/watch?v=Ab_cD-12345';
+  const replacement = 'https://youtu.be/XY_zA-67890?si=synthetic';
+
+  it('previews a valid Short only on request, closes on URL changes or on demand and preserves the draft', async () => {
+    renderCatalog();
+    startNew();
+    await fill();
+    expect(videoField()).toHaveValue('');
+    expect(preview()).toBeDisabled();
+    expect(screen.queryByTitle(iframeTitle)).not.toBeInTheDocument();
+
+    fireEvent.change(videoField(), { target: { value: 'https://www.youtube.com/shorts/Ab_cD-12345?si=synthetic' } });
+    expect(screen.queryByTitle(iframeTitle)).not.toBeInTheDocument();
+    fireEvent.click(preview());
+    const iframe = screen.getByTitle(iframeTitle);
+    expect(iframe).toHaveAttribute('src', 'https://www.youtube-nocookie.com/embed/Ab_cD-12345');
+    expect(iframe).toHaveAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+    expect(iframe).toHaveAttribute('allowfullscreen');
+    expect(screen.getByText(/debe estar disponible y permitir su reproducción/)).toBeVisible();
+
+    fireEvent.change(videoField(), { target: { value: replacement } });
+    expect(iframe).not.toBeInTheDocument();
+    fireEvent.click(preview());
+    expect(screen.getByTitle(iframeTitle)).toHaveAttribute('src', 'https://www.youtube-nocookie.com/embed/XY_zA-67890');
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar previsualización' }));
+    expect(screen.queryByTitle(iframeTitle)).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: /Nombre/ })).toHaveValue('Remo');
+    expect(screen.getByRole('textbox', { name: /Músculo principal/ })).toHaveValue('Espalda');
+    expect(screen.getByRole('textbox', { name: /Descripción/ })).toHaveValue('Con banda');
+    expect(videoField()).toHaveValue(replacement);
+    expect(writes).toEqual([]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Crear ejercicio' }));
+    await screen.findByText('Ejercicio creado correctamente.');
+    expect(writes).toEqual([expect.objectContaining({ method: 'POST', body: expect.objectContaining({ youtubeVideoUrl: replacement }) })]);
+    expect(within(await screen.findByRole('heading', { name: 'Remo' }).then(heading => heading.closest('li')!)).getByText('Con video')).toBeVisible();
+  });
+
+  it('rejects an invalid link under the field and prevents preview and saving', async () => {
+    renderCatalog();
+    startNew();
+    await fill();
+    fireEvent.change(videoField(), { target: { value: 'https://youtu.be.example.test/Ab_cD-12345' } });
+    expect(preview()).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Crear ejercicio' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ingresá un enlace válido de un video o Short de YouTube.');
+    expect(videoField()).toHaveAccessibleDescription(/Ingresá un enlace válido/);
+    expect(screen.queryByTitle(iframeTitle)).not.toBeInTheDocument();
+    expect(writes).toEqual([]);
+  });
+
+  it('loads the saved link, preserves it on cancel, replaces it and clears it on save', async () => {
+    definitions = [{ ...squat, youtubeVideoUrl: originalVideo }, plank];
+    renderCatalog();
+    await screen.findByRole('heading', { name: squat.name });
+    const edit = () => fireEvent.click(within(exerciseRow()).getByRole('button', { name: 'Editar' }));
+    const save = () => fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+    expect(within(exerciseRow()).getByText('Con video')).toBeVisible();
+    expect(within(exerciseRow('Plancha')).getByText('Sin video')).toBeVisible();
+
+    edit();
+    expect(videoField()).toHaveValue(originalVideo);
+    fireEvent.change(videoField(), { target: { value: replacement } });
+    fireEvent.click(preview());
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByTitle(iframeTitle)).not.toBeInTheDocument();
+    expect(writes).toEqual([]);
+
+    edit();
+    expect(videoField()).toHaveValue(originalVideo);
+    fireEvent.change(videoField(), { target: { value: replacement } });
+    save();
+    await waitFor(() => expect(screen.queryByRole('form')).not.toBeInTheDocument());
+    expect(writes.at(-1)).toMatchObject({ method: 'PATCH', id: squat.id, body: { youtubeVideoUrl: replacement } });
+
+    await waitFor(() => expect(within(exerciseRow()).getByRole('button', { name: 'Editar' })).toBeEnabled());
+    edit();
+    expect(videoField()).toHaveValue(replacement);
+    fireEvent.change(videoField(), { target: { value: '' } });
+    save();
+    expect(await within(exerciseRow()).findByText('Sin video')).toBeVisible();
+    expect(writes.at(-1)).toMatchObject({ method: 'PATCH', id: squat.id, body: { youtubeVideoUrl: null } });
+
+    await waitFor(() => expect(within(exerciseRow()).getByRole('button', { name: 'Editar' })).toBeEnabled());
+    edit();
+    expect(videoField()).toHaveValue('');
+  });
+
+  it('combines the video filter with active status, patterns, search and alphabetical pagination in read-only mode', async () => {
+    definitions = Array.from({ length: 26 }, (_, index) => ({
+      ...squat,
+      id: String(index),
+      name: 'Ejercicio ' + String(index).padStart(2, '0'),
+      movementPatternId: index < 24 ? 'pattern' : null,
+      youtubeVideoUrl: index % 2 === 0 ? originalVideo : null,
+      isActive: index !== 0,
+    })).reverse();
+    renderCatalog(false);
+    await screen.findByText('25 resultados');
+    expect(videoFilter()).toHaveDisplayValue('Todos');
+    expect(screen.queryByRole('button', { name: /Editar|Previsualizar video/ })).not.toBeInTheDocument();
+    expect(screen.queryByTitle(iframeTitle)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }));
+    expect(screen.getByText('Página 2 de 3')).toBeVisible();
+    fireEvent.change(videoFilter(), { target: { value: 'with-video' } });
+    expect(screen.getByText('Página 1 de 2')).toBeVisible();
+    expect(screen.getByText('12 resultados')).toBeVisible();
+    expect(screen.getAllByText('Con video', { selector: 'p' })).toHaveLength(10);
+    expect(screen.getByRole('heading', { name: 'Ejercicio 02' })).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Ejercicio 00' })).not.toBeInTheDocument();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Empuje 23' }));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '02 cuadriceps futbol' } });
+    expect(screen.getByText('1 resultados')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Ejercicio 02' })).toBeVisible();
+    fireEvent.change(videoFilter(), { target: { value: 'without-video' } });
+    expect(screen.getByText('No hay ejercicios que coincidan.')).toBeVisible();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
+    expect(screen.getByText('12 resultados')).toBeVisible();
+    expect(screen.getAllByText('Sin video', { selector: 'p' })).toHaveLength(10);
+  });
 });

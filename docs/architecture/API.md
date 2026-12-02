@@ -2480,6 +2480,20 @@ El contenido de rutinas y preestablecidas admite `blockPosition: 0` para la
 entrada en calor de cada día. El bloque va antes de los ejercicios regulares,
 que conservan las posiciones positivas o `null` de un día sin bloques.
 
+### Videos explicativos del catálogo de ejercicios
+
+`GET /api/sala/exercise-definitions` devuelve `youtubeVideoUrl` como enlace
+normalizado o `null`. `POST /api/sala/exercise-definitions` y
+`PATCH /api/sala/exercise-definitions/:id` aceptan el campo opcional y nullable.
+En la creación, omitirlo deja el enlace en `null`. En la edición, omitirlo
+conserva el enlace y enviar `null` o texto vacío lo quita.
+
+El backend valida el esquema HTTPS, el dominio permitido y el identificador
+de 11 caracteres. Guarda `https://www.youtube.com/watch?v=VIDEO_ID` para videos,
+Shorts y enlaces compartidos. La validación es local y rechaza los enlaces
+inválidos con HTTP 400. Los permisos vigentes son `SALA_ROUTINE_READ` para
+consultar y `SALA_ROUTINE_MANAGE` para escribir.
+
 ## Clinic
 
 ```text

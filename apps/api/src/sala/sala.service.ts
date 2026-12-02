@@ -1,3 +1,4 @@
+import { extractYouTubeVideoId, YOUTUBE_VIDEO_URL_ERROR } from '@athleta/contracts/youtube-video';
 import type { InternalActor } from '../auth/permissions.guard';
 import { personNotFound, supervisesOnlineStudents, visibleOnlineStudents } from '../people/online-student-access';
 import type { ChangeStudentModalityDto, OnlineStudentEnrollmentDto } from './sala.dto';
@@ -884,8 +885,50 @@ export class SalaService {
     if (id && !await this.prisma.exerciseMovementPattern.findUnique({ where: { id } })) throw new BadRequestException({ code: 'SALA_MOVEMENT_PATTERN_NOT_FOUND', message: 'No existe el patrón seleccionado.' });
   }
   async listExerciseDefinitions(includeInactive = false) { return this.prisma.exerciseDefinition.findMany({ where: includeInactive ? {} : { isActive: true }, orderBy: { name: 'asc' } }); }
-  async createExerciseDefinition(input: ExerciseDefinitionDto) { await this.validateMovementPattern(input.movementPatternId); try { return await this.prisma.exerciseDefinition.create({ data: { ...(input.movementPatternId !== undefined ? { movementPatternId: input.movementPatternId } : {}), name: input.name.trim(), primaryMuscle: this.optionalText(input.primaryMuscle), description: this.optionalText(input.description), requiresWeight: input.requiresWeight ?? null } }); } catch (error) { if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') throw new ConflictException({ code: 'SALA_EXERCISE_DUPLICATE', message: 'Exercise already exists' }); throw error; } }
-  async updateExerciseDefinition(id: string, input: ExerciseDefinitionDto) { await this.validateMovementPattern(input.movementPatternId); try { return await this.prisma.exerciseDefinition.update({ where: { id }, data: { ...(input.movementPatternId !== undefined ? { movementPatternId: input.movementPatternId } : {}), ...(input.requiresWeight !== undefined ? { requiresWeight: input.requiresWeight } : {}), name: input.name.trim(), primaryMuscle: this.optionalText(input.primaryMuscle), description: this.optionalText(input.description) } }); } catch (error) { if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') throw new NotFoundException({ code: 'SALA_EXERCISE_NOT_FOUND', message: 'Exercise not found' }); if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') throw new ConflictException({ code: 'SALA_EXERCISE_DUPLICATE', message: 'Exercise already exists' }); throw error; } }
+  async createExerciseDefinition(input: ExerciseDefinitionDto) {
+    await this.validateMovementPattern(input.movementPatternId);
+    const youtubeVideoUrl = this.normalizeExerciseVideo(input.youtubeVideoUrl);
+    try {
+      return await this.prisma.exerciseDefinition.create({ data: {
+        ...(input.movementPatternId !== undefined ? { movementPatternId: input.movementPatternId } : {}),
+        name: input.name.trim(),
+        primaryMuscle: this.optionalText(input.primaryMuscle),
+        description: this.optionalText(input.description),
+        requiresWeight: input.requiresWeight ?? null,
+        youtubeVideoUrl,
+      } });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') throw new ConflictException({ code: 'SALA_EXERCISE_DUPLICATE', message: 'Exercise already exists' });
+      throw error;
+    }
+  }
+
+  async updateExerciseDefinition(id: string, input: ExerciseDefinitionDto) {
+    await this.validateMovementPattern(input.movementPatternId);
+    const youtubeVideoUrl = input.youtubeVideoUrl === undefined ? undefined : this.normalizeExerciseVideo(input.youtubeVideoUrl);
+    try {
+      return await this.prisma.exerciseDefinition.update({ where: { id }, data: {
+        ...(input.movementPatternId !== undefined ? { movementPatternId: input.movementPatternId } : {}),
+        ...(input.requiresWeight !== undefined ? { requiresWeight: input.requiresWeight } : {}),
+        ...(youtubeVideoUrl !== undefined ? { youtubeVideoUrl } : {}),
+        name: input.name.trim(),
+        primaryMuscle: this.optionalText(input.primaryMuscle),
+        description: this.optionalText(input.description),
+      } });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') throw new NotFoundException({ code: 'SALA_EXERCISE_NOT_FOUND', message: 'Exercise not found' });
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') throw new ConflictException({ code: 'SALA_EXERCISE_DUPLICATE', message: 'Exercise already exists' });
+      throw error;
+    }
+  }
+
+  private normalizeExerciseVideo(input: ExerciseDefinitionDto['youtubeVideoUrl']): string | null {
+    if (!input?.trim()) return null;
+    const videoId = extractYouTubeVideoId(input);
+    if (!videoId) throw new BadRequestException({ code: 'SALA_EXERCISE_VIDEO_INVALID', message: YOUTUBE_VIDEO_URL_ERROR });
+    return `https://www.youtube.com/watch?v=${videoId}`;
+  }
+
   async retireExerciseDefinition(id: string, confirmActiveRoutineImpact: boolean) {
     return this.prisma.$transaction(async (tx) => {
       const exercise = await tx.exerciseDefinition.findUnique({ where: { id } });

@@ -2484,6 +2484,124 @@ describe('Sala configuration API', () => {
     await request(app.getHttpServer()).patch(base + '/' + created.body.data.id).set('Cookie', reader.cookie).set('x-csrf-token', reader.csrf).send({ name: 'No permitido' }).expect(403);
     await request(app.getHttpServer()).patch(base + '/' + created.body.data.id).set('Cookie', manager.cookie).set('x-csrf-token', manager.csrf).send({ name: 'Empuje superior' }).expect(200);
   });
+  describe('exercise catalog YouTube videos', () => {
+    const base = '/api/sala/exercise-definitions';
+    const firstId = 'Ab_cD-12345';
+    const secondId = 'XY_zA-67890';
+    const watch = (id: string) => `https://www.youtube.com/watch?v=${id}`;
+    const write = (actor: Awaited<ReturnType<typeof session>>, method: 'post' | 'patch', path: string, body: object) =>
+      request(app.getHttpServer())[method](base + path).set('Cookie', actor.cookie).set('x-csrf-token', actor.csrf).send(body);
+
+    it('creates and lists definitions with or without normalized videos under the existing permissions', async () => {
+      const manager = await session(Role.GENERAL_ADMIN);
+      const reader = await session(Role.ADMINISTRATIVE);
+      const denied = await session(Role.BROCO_SUPPORT);
+      await request(app.getHttpServer()).get(base).expect(401);
+      await request(app.getHttpServer()).get(base).set('Cookie', denied.cookie).expect(403);
+      await write(reader, 'post', '', { name: 'Sin permiso', youtubeVideoUrl: watch(firstId) }).expect(403);
+
+      const withoutVideo = await write(manager, 'post', '', { name: 'Sin video' }).expect(201);
+      expect(withoutVideo.body.data.youtubeVideoUrl).toBeNull();
+      await write(reader, 'patch', '/' + withoutVideo.body.data.id, { name: 'Sin video', youtubeVideoUrl: watch(firstId) }).expect(403);
+
+      const links = [
+        `  https://www.youtube.com/shorts/${firstId}?si=synthetic  `,
+        `https://youtube.com/shorts/${firstId}`,
+        watch(firstId),
+        `https://m.youtube.com/watch?v=${firstId}&t=1`,
+        `https://youtu.be/${firstId}?si=synthetic`,
+      ];
+      const expected: Array<{ id: string; youtubeVideoUrl: string | null }> = [{ id: withoutVideo.body.data.id, youtubeVideoUrl: null }];
+      for (const [index, youtubeVideoUrl] of links.entries()) {
+        const created = await write(manager, 'post', '', { name: `Ejercicio con video ${index}`, youtubeVideoUrl }).expect(201);
+        expect(created.body.data.youtubeVideoUrl).toBe(watch(firstId));
+        expected.push({ id: created.body.data.id, youtubeVideoUrl: watch(firstId) });
+      }
+
+      const list = await request(app.getHttpServer()).get(base).set('Cookie', reader.cookie).expect(200);
+      expect(list.body.data).toHaveLength(expected.length);
+      expect(list.body.data).toEqual(expect.arrayContaining(expected.map(item => expect.objectContaining(item))));
+    });
+
+    it('rejects invalid links on create and update without changing the exercise', async () => {
+      const manager = await session(Role.PROFESSOR);
+      const exercise = await sala.createExerciseDefinition({ name: 'Ejercicio original', youtubeVideoUrl: watch(firstId) });
+      const invalidLinks = [
+        `https://example.test/watch?v=${firstId}`,
+        `https://www.youtube.com.example.test/shorts/${firstId}`,
+        `https://youtube.com@fake.test/watch?v=${firstId}`,
+        `http://youtu.be/${firstId}`,
+        'https://www.youtube.com/@athletacentro',
+        'https://www.youtube.com/playlist?list=synthetic',
+        'https://www.youtube.com/watch?v=too-short',
+        `https:///youtu.be/${firstId}`,
+        `<iframe src="https://youtu.be/${firstId}"></iframe>`,
+        'javascript:alert(1)',
+        123,
+      ];
+      for (const youtubeVideoUrl of invalidLinks) {
+        for (const [method, path] of [['post', ''], ['patch', '/' + exercise.id]] as const) {
+          const response = await write(manager, method, path, { name: 'Nombre inválido', youtubeVideoUrl }).expect(400);
+          expect(response.body.message).toBe('Ingresá un enlace válido de un video o Short de YouTube.');
+        }
+      }
+      expect(await prisma.exerciseDefinition.findMany()).toEqual([exercise]);
+    });
+
+    it('changes, preserves and clears an association without altering plans, routine references or recorded weights', async () => {
+      const manager = await session(Role.PROFESSOR);
+      const exercise = await sala.createExerciseDefinition({ name: 'Ejercicio vinculado', youtubeVideoUrl: watch(firstId), requiresWeight: true });
+      const template = await sala.createRoutineTemplate({ name: 'Plantilla sintética', days: [{ exercises: [{ exerciseDefinitionId: exercise.id }] }] });
+      const dni = uniqueDni();
+      const person = await prisma.person.create({ data: { firstName: 'Alumno', lastName: 'Sintético', dni, normalizedDni: dni, phone: '0000000000', birthDate: new Date('1990-01-01') } });
+      const plan = await sala.createPlan({ name: 'Plan sintético', monthlyAmount: 1000, weeklySessions: 2 });
+      const participation = await sala.join({ personId: person.id, planId: plan.id, mainProfessorId: manager.userId, startDate: '2026-01-01' });
+      const routine = await prisma.routine.create({
+        data: {
+          personId: person.id, salaParticipationId: participation.id,
+          effectiveFrom: new Date('2026-01-01'), version: 1, status: 'ACTIVE',
+          days: { create: { position: 1, exercises: { create: { exerciseDefinitionId: exercise.id, position: 1 } } } },
+        },
+        include: { days: { include: { exercises: true } } },
+      });
+      const day = routine.days[0]!;
+      const occurrence = day.exercises[0]!;
+      const path = '/' + exercise.id;
+      const edit = (fields: { youtubeVideoUrl?: string | null }) => write(manager, 'patch', path, { name: exercise.name, ...fields }).expect(200);
+      const storedRoutine = () => prisma.routine.findUniqueOrThrow({ where: { id: routine.id }, include: { days: { include: { exercises: true } } } });
+      const storedTemplateExercise = () => prisma.routineTemplateExercise.findUniqueOrThrow({ where: { id: template.days[0]!.exercises[0]!.id } });
+      const storedRecords = () => prisma.salaTrainingRecord.findMany({ where: { routineId: routine.id }, include: { exercises: true } });
+      const storedWeights = () => prisma.salaRoutineWeight.findMany({ where: { routineId: routine.id } });
+      try {
+        await prisma.salaTrainingRecord.create({ data: {
+          personId: person.id, routineId: routine.id, routineDayId: day.id, dayPosition: day.position, date: new Date('2026-01-02'),
+          exercises: { create: { routineExerciseId: occurrence.id, exerciseDefinitionId: exercise.id, exerciseName: exercise.name, position: occurrence.position, weightKg: '12.5' } },
+        } });
+        await prisma.salaRoutineWeight.create({ data: {
+          routineId: routine.id, routineDayId: day.id, routineExerciseId: occurrence.id, exerciseName: exercise.name, weekNumber: 1, weightKg: '20',
+        } });
+        const templateExercise = await storedTemplateExercise();
+        const records = await storedRecords();
+        const weights = await storedWeights();
+
+        expect((await edit({})).body.data.youtubeVideoUrl).toBe(watch(firstId));
+        expect((await edit({ youtubeVideoUrl: `https://youtu.be/${secondId}?si=synthetic` })).body.data.youtubeVideoUrl).toBe(watch(secondId));
+        expect((await edit({ youtubeVideoUrl: null })).body.data).toMatchObject({ id: exercise.id, isActive: true, youtubeVideoUrl: null });
+        await edit({ youtubeVideoUrl: watch(firstId) });
+        expect((await edit({ youtubeVideoUrl: '   ' })).body.data.youtubeVideoUrl).toBeNull();
+
+        expect(await prisma.exerciseDefinition.findUniqueOrThrow({ where: { id: exercise.id } })).toMatchObject({ isActive: true, requiresWeight: true, youtubeVideoUrl: null });
+        expect(await storedRoutine()).toEqual(routine);
+        expect(await storedTemplateExercise()).toEqual(templateExercise);
+        expect(await storedRecords()).toEqual(records);
+        expect(await storedWeights()).toEqual(weights);
+      } finally {
+        await prisma.salaRoutineWeight.deleteMany({ where: { routineId: routine.id } });
+        await prisma.salaTrainingRecord.deleteMany({ where: { routineId: routine.id } });
+      }
+    });
+  });
+
   it('creates and clears optional exercise muscles without changing the catalog identity', async () => {
     const a = await session(Role.GENERAL_ADMIN);
     const call = (method: 'post' | 'patch', path: string, body: object) => request(app.getHttpServer())[method](`/api/sala/exercise-definitions${path}`).set('Cookie', a.cookie).set('x-csrf-token', a.csrf).send(body);

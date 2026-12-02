@@ -1,3 +1,4 @@
+import { YOUTUBE_VIDEO_URL_ERROR } from '@athleta/contracts/youtube-video';
 import { PartialType } from '@nestjs/swagger';
 import { CreatePersonDto, PersonResponseDto } from '../people/person.dto';
 import { Type } from 'class-transformer';
@@ -115,6 +116,10 @@ export class ExerciseDefinitionDto {
   @ApiProperty({ type: String, maxLength: 120 }) @IsString() @MinLength(1) @MaxLength(120) name!: string;
   @ApiPropertyOptional({ type: String, maxLength: 120, nullable: true }) @IsOptional() @IsString() @MaxLength(120) primaryMuscle?: string | null;
   @ApiPropertyOptional({ type: String, maxLength: 500, nullable: true }) @IsOptional() @IsString() @MaxLength(500) description?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'HTTPS YouTube video or Short. Null or blank clears the link.' })
+  @IsOptional()
+  @IsString({ message: YOUTUBE_VIDEO_URL_ERROR })
+  youtubeVideoUrl?: string | null;
 }
 export class RetireExerciseDefinitionDto {
   @ApiPropertyOptional({ type: Boolean, default: false }) @IsOptional() @IsBoolean() confirmActiveRoutineImpact = false;
@@ -331,6 +336,7 @@ export class ExerciseDefinitionResponseDto {
   @ApiProperty({ type: String }) name!: string;
   @ApiProperty({ type: String, nullable: true }) primaryMuscle!: string | null;
   @ApiProperty({ type: String, nullable: true }) description!: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true, maxLength: 500 }) youtubeVideoUrl?: string | null;
   @ApiProperty({ type: Boolean }) isActive!: boolean;
 }
 export class ExerciseDefinitionEnvelopeDto {

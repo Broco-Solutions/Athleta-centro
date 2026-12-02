@@ -1211,6 +1211,11 @@ export interface ExerciseDefinitionResponseDto {
   primaryMuscle: string | null;
   /** @nullable */
   description: string | null;
+  /**
+   * @maxLength 500
+   * @nullable
+   */
+  youtubeVideoUrl?: string | null;
   isActive: boolean;
 }
 
@@ -1437,6 +1442,11 @@ export interface ExerciseDefinitionDto {
    * @nullable
    */
   description?: string | null;
+  /**
+   * HTTPS YouTube video or Short. Null or blank clears the link.
+   * @nullable
+   */
+  youtubeVideoUrl?: string | null;
 }
 
 export interface ExerciseDefinitionEnvelopeDto {
@@ -6065,7 +6075,7 @@ export const createSalaExerciseDefinition = async (exerciseDefinitionDto: Exerci
 
 
 export type updateSalaExerciseDefinitionResponse200 = {
-  data: void
+  data: ExerciseDefinitionEnvelopeDto
   status: 200
 }
 

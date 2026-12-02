@@ -2505,3 +2505,15 @@ La migración `20261015120000_sala_optional_catalog_fields/migration.sql`
 `physical_test_definitions.type`, sin backfill ni modificación de registros.
 Las relaciones, nombres e índices únicos existentes se conservan; CAT-04
 permanece pendiente.
+
+### Videos explicativos del catálogo de ejercicios
+
+`ExerciseDefinition.youtubeVideoUrl` guarda un enlace opcional en
+`exercise_definitions.youtube_video_url` (`VARCHAR(500)`, nullable). Es la fuente
+de verdad para el catálogo y para una futura reutilización en el Portal. Las
+rutinas y rutinas preestablecidas conservan sus referencias por
+`exerciseDefinitionId`.
+
+La migración `20261202161140_exercise_youtube_video` agrega únicamente esa
+columna. Los ejercicios existentes conservan sus datos y el enlace queda en
+`NULL`.
