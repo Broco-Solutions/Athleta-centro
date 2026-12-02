@@ -67,3 +67,31 @@ export function MonthlyRoutineHistory({ routine, api }: { routine: import('./rou
     })}</tr></React.Fragment>)}</tbody></table></div></section>)}
   </section>;
 }
+
+export function RoutineDayWeightHistory({ routineId, day, api, queryKey }: {
+  routineId: string;
+  day: { id: string; name: string | null; position: number };
+  api: NonNullable<TrainingHistoryApi['routineWeights']>;
+  queryKey: readonly string[];
+}): React.JSX.Element {
+  const weights = useQuery({ queryKey, queryFn: ({ signal }) => api(routineId, day.id, signal) });
+  return <section className="min-w-0">
+    <h6 className="my-2 font-medium">{day.name || `Día ${day.position}`}</h6>
+    {!weights.data ? weights.isError
+      ? <div role="alert"><p>No pudimos cargar los pesos de la rutina.</p><Button variant="secondary" onClick={() => void weights.refetch()}>Reintentar</Button></div>
+      : <p role="status">Cargando pesos de la rutina…</p>
+      : weights.data.length === 0 ? <p className="text-sm text-muted-foreground">No hay ejercicios con pesos para consultar.</p>
+      : <div className="max-w-full overflow-x-auto">
+        <table aria-label={`Pesos de ${day.name || `Día ${day.position}`}`} className="w-full table-fixed text-xs sm:table-auto sm:text-sm">
+          <thead><tr><th scope="col" className="w-[34%] px-1 py-2 text-left sm:w-auto sm:px-2">Ejercicio</th>{[1, 2, 3, 4].map(week => <th key={week} scope="col" aria-label={`Semana ${week}`} className="px-1 py-2 text-right sm:px-2">S{week}</th>)}</tr></thead>
+          <tbody>{weights.data.map((exercise, index, rows) => <React.Fragment key={exercise.id}>
+            {exercise.retired && !rows[index - 1]?.retired ? <tr><th colSpan={5} className="pt-4 text-left font-medium">Ejercicios retirados</th></tr> : null}
+            {/* taste-skill-ignore: table row separator */}<tr className="border-t">
+              <th scope="row" className="break-words px-1 py-2 text-left font-normal sm:px-2">{exercise.exerciseName}</th>
+              {exercise.weights.map((weight, week) => <td key={week} className="break-words px-1 py-2 text-right tabular-nums sm:px-2">{weight === null ? '—' : trainingWeight(weight)}</td>)}
+            </tr>
+          </React.Fragment>)}</tbody>
+        </table>
+      </div>}
+  </section>;
+}

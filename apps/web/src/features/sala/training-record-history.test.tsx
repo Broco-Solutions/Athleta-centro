@@ -1,7 +1,7 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MonthlyRoutineHistory, TrainingRecordHistory } from './training-record-history';
+import { MonthlyRoutineHistory, RoutineDayWeightHistory, TrainingRecordHistory } from './training-record-history';
 import type { TrainingHistoryApi } from './training-record-api';
 
 export const savedTraining = { id: 'record', routineId: 'routine', routineDayId: 'day', date: '2026-10-26', month: null, weekNumber: null, dayName: 'Fuerza', dayPosition: 1, createdAt: '2026-10-26T10:00:00Z', updatedAt: '2026-10-26T10:00:00Z', exercises: [{ id: 'saved-entry', routineExerciseId: 'source', exerciseDefinitionId: 'definition', exerciseName: 'Press de banca', blockPosition: null, position: 1, series: '3', repetitions: '10', duration: null, load: '30 kg', rest: '60 s', notes: null, weightKg: '32.5' }, { id: 'saved-entry-2', routineExerciseId: 'source2', exerciseDefinitionId: 'definition2', exerciseName: 'Remo', blockPosition: null, position: 2, series: null, repetitions: null, duration: '30 s', load: null, rest: null, notes: null, weightKg: null }] };
@@ -70,4 +70,22 @@ it.each([4, 5, 6])('shows four weeks by default and expands for historical week 
   await waitFor(() => expect(screen.getAllByRole('columnheader')).toHaveLength(5));
   expect(screen.queryByText('S5')).not.toBeInTheDocument();
   expect(screen.queryByText('S6')).not.toBeInTheDocument();
+});
+
+it('shows routine weeks and retired weights with no month or invented training date', async () => {
+  const api = vi.fn().mockResolvedValue([
+    { id: 'current', exerciseName: 'Press', retired: false, weights: ['0', null, '22', '24'] },
+    { id: 'retired', exerciseName: 'Remo', retired: true, weights: [null, '34.5', null, null] },
+  ]);
+  render(<QueryClientProvider client={new QueryClient()}><RoutineDayWeightHistory
+    routineId="version-3" day={{ id: 'day-1', name: 'Fuerza', position: 1 }}
+    api={api} queryKey={['routine-weight-test', 'version-3', 'day-1']}
+  /></QueryClientProvider>);
+  await screen.findByRole('table', { name: 'Pesos de Fuerza' });
+  expect(api).toHaveBeenCalledWith('version-3', 'day-1', expect.any(AbortSignal));
+  expect(screen.getByText('0 kg')).toBeVisible();
+  expect(screen.getByText('Ejercicios retirados')).toBeVisible();
+  expect(screen.getByText('34,5 kg')).toBeVisible();
+  expect(screen.getByRole('columnheader', { name: 'Semana 4' })).toBeVisible();
+  expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
 });

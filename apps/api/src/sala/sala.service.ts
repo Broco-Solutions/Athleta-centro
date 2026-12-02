@@ -998,24 +998,38 @@ export class SalaService {
   }
 
   private routinesFor(personId: string, scope: Prisma.RoutineWhereInput) {
-    return this.prisma.routine.findMany({ where: { personId, ...scope }, include: { ...this.routineTemplateInclude(), _count: { select: { trainingRecords: true } } }, orderBy: { version: 'desc' } });
+    const { days } = this.routineTemplateInclude();
+    return this.prisma.routine.findMany({
+      where: { personId, ...scope },
+      include: {
+        _count: { select: { trainingRecords: true } },
+        days: { ...days, include: { ...days.include, _count: { select: { weights: true } } } },
+      },
+      orderBy: { version: 'desc' },
+    });
   }
 
   private presentRoutines(
     routines: Awaited<ReturnType<SalaService['routinesFor']>>,
     historical: Awaited<ReturnType<SalaService['routinesFor']>> = [],
   ) {
+    const hasRecords = (routine: Pick<(typeof routines)[number], '_count' | 'days'>) =>
+      routine._count.trainingRecords > 0 || routine.days.some(day => day._count.weights > 0);
     const presented = routinePresentation(routines, this.todayOperational());
-    const cancelled = routines.filter(r => r.cancelledAt && r._count.trainingRecords > 0 && !presented.some(p => p.id === r.id)).map(r => ({ ...r, effectiveFrom: r.effectiveFrom.toISOString().slice(0,10), effectiveUntil: null, status: 'HISTORICAL' as const }));
+    const cancelled = routines.filter(r => r.cancelledAt && hasRecords(r) && !presented.some(p => p.id === r.id)).map(r => ({ ...r, effectiveFrom: r.effectiveFrom.toISOString().slice(0,10), effectiveUntil: null, status: 'HISTORICAL' as const }));
     const ended = historical.flatMap(routine => {
       const period = routinePeriods([routine])[0];
-      if ((!period || period.from === period.until) && !routine._count.trainingRecords) return [];
+      if ((!period || period.from === period.until) && !hasRecords(routine)) return [];
       return [{
         ...routine, effectiveFrom: routine.effectiveFrom.toISOString().slice(0, 10),
         effectiveUntil: period?.until ?? null, status: 'HISTORICAL' as const,
       }];
     });
-    return [...presented, ...cancelled, ...ended].map(r => ({ ...r, hasTrainingRecords: r._count.trainingRecords > 0 })).sort((a,b) => b.version - a.version);
+    return [...presented, ...cancelled, ...ended].map(routine => ({
+      ...routine,
+      days: routine.days.map(({ _count, ...day }) => { void _count; return day; }),
+      hasTrainingRecords: hasRecords(routine),
+    })).sort((a, b) => b.version - a.version);
   }
   private async assertRoutineAccess(ref: { onlineStudentId: string | null }, actor: InternalActor | undefined, tx: Prisma.TransactionClient = this.prisma) {
     if (actor && ref.onlineStudentId && !await tx.onlineStudent.findFirst({
@@ -1167,7 +1181,7 @@ export class SalaService {
       const index = ordered.findIndex(r => r.id === id);
       if ((ordered[index - 1] && effectiveFrom < ordered[index - 1]!.effectiveFrom) || (ordered[index + 1] && effectiveFrom > ordered[index + 1]!.effectiveFrom)) throw new BadRequestException({ code: 'SALA_ROUTINE_DATE_ORDER', message: 'La fecha debe respetar el orden de las otras rutinas.' });
       const records = await tx.salaTrainingRecord.findMany({ where: { personId: routine.personId, routine: { onlineStudentId: routine.onlineStudentId } } });
-      if (input.days && records.some(r => r.routineId === id)) throw new BadRequestException({ code: 'SALA_ROUTINE_HAS_RECORDS', message: 'Esta rutina tiene entrenamientos. Solo podés modificar la fecha.' });
+      if (input.days && (records.some(r => r.routineId === id) || await tx.salaRoutineWeight.count({ where: { routineId: id } }))) throw new BadRequestException({ code: 'SALA_ROUTINE_HAS_RECORDS', message: 'Esta rutina tiene entrenamientos. Solo podés modificar la fecha.' });
       const proposed = versions.map(r => r.id === id ? { ...r, effectiveFrom } : r);
       const allowsRecord = (periods: typeof versions, record: typeof records[number]) => record.month
         ? routineAllowsMonth(periods, record.routineId, record.month)

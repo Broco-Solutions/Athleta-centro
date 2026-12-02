@@ -1338,6 +1338,21 @@ export interface TrainingRecordEnvelopeDto {
   data: TrainingRecordDetailDto;
 }
 
+export interface RoutineExerciseWeightsDto {
+  id: string;
+  exerciseName: string;
+  retired: boolean;
+  /**
+   * @minItems 4
+   * @maxItems 4
+   */
+  weights: (string | null)[];
+}
+
+export interface RoutineDayWeightsEnvelopeDto {
+  data: RoutineExerciseWeightsDto[];
+}
+
 export type SalaRoutineResponseDtoStatus = typeof SalaRoutineResponseDtoStatus[keyof typeof SalaRoutineResponseDtoStatus];
 
 
@@ -2348,6 +2363,31 @@ export interface TrainingContextDto {
 
 export interface TrainingContextEnvelopeDto {
   data: TrainingContextDto;
+}
+
+export interface RoutineWeightChangeDto {
+  /** Routine entry ID on creation; saved training entry ID on correction */
+  id: string;
+  /**
+   * Kilograms; null means no weight recorded. Up to 35 integer and 30 fractional digits.
+   * @nullable
+   */
+  weightKg: string | null;
+  /**
+   * @minimum 1
+   * @maximum 4
+   */
+  weekNumber: number;
+  /**
+   * Saved value when the slot was read
+   * @nullable
+   */
+  previousWeightKg: string | null;
+}
+
+export interface SaveRoutineWeightsDto {
+  /** @minItems 1 */
+  changes: RoutineWeightChangeDto[];
 }
 
 export interface TrainingWeightDto {
@@ -5610,6 +5650,49 @@ export const getPersonTrainingRecord = async (personId: string,
 
   const data: getPersonTrainingRecordResponse['data'] = body ? JSON.parse(body) : {}
   return { data, status: res.status, headers: res.headers } as getPersonTrainingRecordResponse
+}
+
+
+
+export type getPersonRoutineWeightsResponse200 = {
+  data: RoutineDayWeightsEnvelopeDto
+  status: 200
+}
+
+export type getPersonRoutineWeightsResponseSuccess = (getPersonRoutineWeightsResponse200) & {
+  headers: Headers;
+};
+;
+
+export type getPersonRoutineWeightsResponse = (getPersonRoutineWeightsResponseSuccess)
+
+export const getGetPersonRoutineWeightsUrl = (personId: string,
+    routineId: string,
+    dayId: string,) => {
+
+
+
+
+  return `/api/sala/people/${personId}/routines/${routineId}/days/${dayId}/weights`
+}
+
+export const getPersonRoutineWeights = async (personId: string,
+    routineId: string,
+    dayId: string, options?: RequestInit): Promise<getPersonRoutineWeightsResponse> => {
+
+  const res = await fetch(getGetPersonRoutineWeightsUrl(personId,routineId,dayId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+)
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: getPersonRoutineWeightsResponse['data'] = body ? JSON.parse(body) : {}
+  return { data, status: res.status, headers: res.headers } as getPersonRoutineWeightsResponse
 }
 
 
@@ -11046,17 +11129,111 @@ export const getPortalTrainingRecord = async (id: string, options?: RequestInit)
 
 
 
+export type getPortalRoutineWeightsResponse200 = {
+  data: RoutineDayWeightsEnvelopeDto
+  status: 200
+}
+
+export type getPortalRoutineWeightsResponseSuccess = (getPortalRoutineWeightsResponse200) & {
+  headers: Headers;
+};
+;
+
+export type getPortalRoutineWeightsResponse = (getPortalRoutineWeightsResponseSuccess)
+
+export const getGetPortalRoutineWeightsUrl = (routineId: string,
+    dayId: string,) => {
+
+
+
+
+  return `/api/portal/sala/routines/${routineId}/days/${dayId}/weights`
+}
+
+export const getPortalRoutineWeights = async (routineId: string,
+    dayId: string, options?: RequestInit): Promise<getPortalRoutineWeightsResponse> => {
+
+  const res = await fetch(getGetPortalRoutineWeightsUrl(routineId,dayId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+)
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: getPortalRoutineWeightsResponse['data'] = body ? JSON.parse(body) : {}
+  return { data, status: res.status, headers: res.headers } as getPortalRoutineWeightsResponse
+}
+
+
+
+export type savePortalRoutineWeightsResponse200 = {
+  data: RoutineDayWeightsEnvelopeDto
+  status: 200
+}
+
+export type savePortalRoutineWeightsResponseSuccess = (savePortalRoutineWeightsResponse200) & {
+  headers: Headers;
+};
+;
+
+export type savePortalRoutineWeightsResponse = (savePortalRoutineWeightsResponseSuccess)
+
+export const getSavePortalRoutineWeightsUrl = (routineId: string,
+    dayId: string,) => {
+
+
+
+
+  return `/api/portal/sala/routines/${routineId}/days/${dayId}/weights`
+}
+
+export const savePortalRoutineWeights = async (routineId: string,
+    dayId: string,
+    saveRoutineWeightsDto: SaveRoutineWeightsDto, options?: RequestInit): Promise<savePortalRoutineWeightsResponse> => {
+
+  const res = await fetch(getSavePortalRoutineWeightsUrl(routineId,dayId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      saveRoutineWeightsDto,)
+  }
+)
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: savePortalRoutineWeightsResponse['data'] = body ? JSON.parse(body) : {}
+  return { data, status: res.status, headers: res.headers } as savePortalRoutineWeightsResponse
+}
+
+
+
+/**
+ * @deprecated
+ */
 export type savePortalMonthlyTrainingWeightsResponse200 = {
   data: TrainingRecordMonthEnvelopeDto
   status: 200
 }
 
+export type savePortalMonthlyTrainingWeightsResponse409 = {
+  data: void
+  status: 409
+}
+
 export type savePortalMonthlyTrainingWeightsResponseSuccess = (savePortalMonthlyTrainingWeightsResponse200) & {
   headers: Headers;
 };
-;
+export type savePortalMonthlyTrainingWeightsResponseError = (savePortalMonthlyTrainingWeightsResponse409) & {
+  headers: Headers;
+};
 
-export type savePortalMonthlyTrainingWeightsResponse = (savePortalMonthlyTrainingWeightsResponseSuccess)
+export type savePortalMonthlyTrainingWeightsResponse = (savePortalMonthlyTrainingWeightsResponseSuccess | savePortalMonthlyTrainingWeightsResponseError)
 
 export const getSavePortalMonthlyTrainingWeightsUrl = () => {
 

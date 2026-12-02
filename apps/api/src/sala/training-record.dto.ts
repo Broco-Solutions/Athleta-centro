@@ -31,6 +31,27 @@ export class SaveMonthlyTrainingWeightsDto {
   @IsArray() @ArrayMinSize(4) @ArrayMaxSize(4) @ArrayUnique((week: MonthlyTrainingWeekDto) => week.weekNumber)
   @ValidateNested({ each: true }) @Type(() => MonthlyTrainingWeekDto) weeks!: MonthlyTrainingWeekDto[];
 }
+export class RoutineWeightChangeDto extends TrainingWeightDto {
+  @ApiProperty({ type: Number, minimum: 1, maximum: 4 }) @IsInt() @Min(1) @Max(4) weekNumber!: number;
+  @ApiProperty({ type: String, nullable: true, description: 'Saved value when the slot was read' })
+  @Transform(({ value }: { value: unknown }) => typeof value === 'string' ? value.trim().replace(',', '.') : value)
+  @IsOptional() @Matches(TRAINING_WEIGHT_PATTERN) previousWeightKg!: string | null;
+}
+export class SaveRoutineWeightsDto {
+  @ApiProperty({ type: () => [RoutineWeightChangeDto], minItems: 1 })
+  @IsArray() @ArrayMinSize(1) @ValidateNested({ each: true }) @Type(() => RoutineWeightChangeDto)
+  changes!: RoutineWeightChangeDto[];
+}
+export class RoutineExerciseWeightsDto {
+  @ApiProperty({ type: String, format: 'uuid' }) id!: string;
+  @ApiProperty({ type: String }) exerciseName!: string;
+  @ApiProperty({ type: Boolean }) retired!: boolean;
+  @ApiProperty({ type: 'array', items: { type: 'string', nullable: true }, minItems: 4, maxItems: 4 })
+  weights!: (string | null)[];
+}
+export class RoutineDayWeightsEnvelopeDto {
+  @ApiProperty({ type: () => [RoutineExerciseWeightsDto] }) data!: RoutineExerciseWeightsDto[];
+}
 export class TrainingMonthQueryDto {
   @ApiProperty({ type: String, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$', example: '2026-10' })
   @Matches(/^(?!0000)\d{4}-(0[1-9]|1[0-2])$/) month!: string;

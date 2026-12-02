@@ -61,6 +61,7 @@ describe('Portal Sala services from the current plan', () => {
       await prisma.session.deleteMany({ where: { personId } });
       await prisma.salaCharge.deleteMany({ where: { personId } });
       await prisma.salaTrainingRecord.deleteMany({ where: { personId } });
+      await prisma.salaRoutineWeight.deleteMany({ where: { day: { routine: { personId } } } });
       await prisma.routine.deleteMany({ where: { personId } });
       await prisma.onlineStudent.deleteMany({ where: { personId } });
       await prisma.physicalTestResult.deleteMany({ where: { evaluation: { personId } } });
@@ -217,11 +218,16 @@ describe('Portal Sala services from the current plan', () => {
     expect(home.body.data).toMatchObject({ isOnline: true, validity: null, fixed: [], fixedOccurrences: [], reservations: [], replacementWeeks: [], routine: { id: routine.id, status: 'ACTIVE' } });
     expect((await get('/training-context?date=2026-10-16').expect(200)).body.data.routine.id).toBe(routine.id);
     expect(await prisma.salaParticipation.count({ where: { personId } })).toBe(0);
-    const weeks = Array.from({ length: 4 }, (_, index) => ({ weekNumber: index + 1, exercises: [{ id: day.exercises[0]!.id, weightKg: String(30 + index) }] }));
-    await request(app.getHttpServer()).put('/api/portal/sala/training-records/monthly').set('Cookie', f.cookie).set('x-csrf-token', f.csrf).send({ routineId: routine.id, routineDayId: day.id, month: '2026-10', weeks }).expect(200);
-    const history = (await get('/training-records/month?month=2026-10').expect(200)).body.data;
-    expect(history).toHaveLength(4);
-    expect(history).toEqual(expect.arrayContaining([expect.objectContaining({ weekNumber: 4, exercises: [expect.objectContaining({ weightKg: '33' })] })]));
+    const weightPath = `/routines/${routine.id}/days/${day.id}/weights`;
+    const changes = [1, 2, 3, 4].map(weekNumber => ({
+      id: day.exercises[0]!.id, weekNumber, previousWeightKg: null, weightKg: String(29 + weekNumber),
+    }));
+    await request(app.getHttpServer()).put('/api/portal/sala' + weightPath)
+      .set('Cookie', f.cookie).set('x-csrf-token', f.csrf).send({ changes }).expect(200);
+    expect((await get(weightPath).expect(200)).body.data).toEqual([
+      { id: day.exercises[0]!.id, exerciseName: 'Remo Online', retired: false, weights: ['30', '31', '32', '33'] },
+    ]);
+    expect((await get('/training-records/month?month=2026-10').expect(200)).body.data).toEqual([]);
     const booking = await request(app.getHttpServer()).post('/api/portal/sala/reservations').set('Cookie', f.cookie).set('x-csrf-token', f.csrf).send({ date: f.body.date, scheduleSlotId: f.body.scheduleSlotId, startTime: '09:00' }).expect(400);
     expect(booking.body.code).toBe('SALA_ONLINE_NO_IN_PERSON_BOOKING');
     expect(await prisma.salaPayment.count({ where: { personId } })).toBe(0);

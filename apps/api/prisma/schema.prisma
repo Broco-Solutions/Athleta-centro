@@ -778,8 +778,10 @@ model RoutineDay {
   name      String?           @db.VarChar(120)
   routine   Routine           @relation(fields: [routineId], references: [id], onDelete: Cascade)
   exercises RoutineExercise[]
+  weights   SalaRoutineWeight[]
 
   @@unique([routineId, position])
+  @@unique([id, routineId], map: "routine_days_id_routine_id_key")
   @@map("routine_days")
 }
 
@@ -1335,4 +1337,21 @@ model SalaTrainingRecordExercise {
   @@map("sala_training_record_exercises")
   /// Zero denotes the warm-up block.
   blockPosition Int? @map("block_position")
+}
+
+/// The occurrence ID and name are snapshots and outlive deletion from the prescription.
+model SalaRoutineWeight {
+  id                 String     @id @default(uuid()) @db.Uuid
+  routineId          String     @map("routine_id") @db.Uuid
+  routineDayId       String     @map("routine_day_id") @db.Uuid
+  routineExerciseId  String     @map("routine_exercise_id") @db.Uuid
+  exerciseName       String     @map("exercise_name") @db.VarChar(120)
+  weekNumber         Int        @map("week_number")
+  weightKg           Decimal?   @map("weight_kg") @db.Decimal(65, 30)
+  updatedAt          DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  day                RoutineDay @relation(fields: [routineDayId, routineId], references: [id, routineId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([routineId, routineDayId, routineExerciseId, weekNumber], map: "sala_routine_weights_slot_key")
+  @@index([routineDayId, routineId], map: "sala_routine_weights_day_idx")
+  @@map("sala_routine_weights")
 }

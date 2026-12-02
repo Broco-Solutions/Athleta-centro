@@ -1,40 +1,28 @@
 type CompletionRoutine = {
-  personId: string;
   days: readonly {
-    id: string;
-    exercises: readonly { id: string; exerciseDefinitionId: string; exerciseDefinition: { requiresWeight: boolean | null } }[];
-  }[];
-  trainingRecords: readonly {
-    personId: string;
-    routineDayId: string;
-    month: string | null;
-    weekNumber: number | null;
-    exercises: readonly { routineExerciseId: string; exerciseDefinitionId: string }[];
+    exercises: readonly { id: string; exerciseDefinition: { requiresWeight: boolean | null } }[];
+    weights: readonly { routineExerciseId: string; weekNumber: number }[];
   }[];
 };
 
-/** Input records contain only saved weights from monthly slots 1–4. */
+/** Each day supplies its persisted, non-null weights, including explicit zero. */
 export function hasCompleteTraining(routine: CompletionRoutine): boolean {
-  const required = new Map<string, { dayId: string; exerciseDefinitionId: string; slots: Set<string> }>();
+  let requiresAnyWeight = false;
   for (const day of routine.days) {
+    const slots = new Map<string, Set<number>>();
+    for (const weight of day.weights) {
+      const weeks = slots.get(weight.routineExerciseId) ?? new Set<number>();
+      weeks.add(weight.weekNumber);
+      slots.set(weight.routineExerciseId, weeks);
+    }
     for (const exercise of day.exercises) {
       const { requiresWeight } = exercise.exerciseDefinition;
       if (requiresWeight === null) return false;
-      if (requiresWeight) required.set(exercise.id, { dayId: day.id, exerciseDefinitionId: exercise.exerciseDefinitionId, slots: new Set() });
+      if (!requiresWeight) continue;
+      requiresAnyWeight = true;
+      const weeks = slots.get(exercise.id);
+      if (!weeks?.has(1) || !weeks.has(2) || !weeks.has(3) || !weeks.has(4)) return false;
     }
   }
-  if (required.size === 0) return false;
-
-  for (const record of routine.trainingRecords) {
-    if (record.personId !== routine.personId || !record.month || record.weekNumber === null) continue;
-    const slot = `${record.month}:${record.weekNumber}`;
-    for (const exercise of record.exercises) {
-      const current = required.get(exercise.routineExerciseId);
-      if (current && current.dayId === record.routineDayId && current.exerciseDefinitionId === exercise.exerciseDefinitionId) {
-        current.slots.add(slot);
-      }
-    }
-  }
-
-  return [...required.values()].every(exercise => exercise.slots.size >= 4);
+  return requiresAnyWeight;
 }

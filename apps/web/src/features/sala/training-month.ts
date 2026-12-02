@@ -1,4 +1,4 @@
-import type { TrainingRoutineVersionDto, TrainingRecordDetailDto } from '@athleta/api-client';
+import type { TrainingRoutineVersionDto } from '@athleta/api-client';
 
 export function shiftTrainingMonth(month: string, offset: number): string {
   const date = new Date(`${month}-01T00:00:00Z`);
@@ -7,10 +7,6 @@ export function shiftTrainingMonth(month: string, offset: number): string {
 }
 export const trainingMonthLabel = (month: string): string => new Intl.DateTimeFormat('es-AR', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${month}-01T00:00:00Z`));
 
-/** Monthly slots have no calendar date. Legacy records never populate this matrix. */
-export function monthlyTrainingSlots(records: TrainingRecordDetailDto[], routineId: string, dayId: string, month: string): (TrainingRecordDetailDto | null)[] {
-  return Array.from({ length: 4 }, (_, i) => records.find(r => r.date === null && r.routineId === routineId && r.routineDayId === dayId && r.month === month && r.weekNumber === i + 1) ?? null);
-}
 export function trainingRoutinePeriods(routines: TrainingRoutineVersionDto[]) {
   const sorted = [...routines].sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom) || a.version - b.version);
   const nextStartByOwner = new Map<string | null, string>();
@@ -25,7 +21,7 @@ export function trainingMonthRoutines(routines: TrainingRoutineVersionDto[], mon
   const periods = trainingRoutinePeriods(routines);
   const effective = periods.filter(p => p.from !== p.until);
   if (periods[0] && month < periods[0].from.slice(0, 7)) {
-    // A zero-duration version cannot receive new monthly records.
+    // A zero-duration version never represented an effective prescription.
     return effective[0] && effective[0].routine.id === periods[0].routine.id ? [{ ...effective[0], retrospective: true }] : [];
   }
   return effective.filter(p => p.from < `${shiftTrainingMonth(month, 1)}-01` && (!p.until || p.until > `${month}-01`)).map(p => ({ ...p, retrospective: false }));

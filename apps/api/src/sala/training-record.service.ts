@@ -1,14 +1,18 @@
-import { routineAllowsMonth, routineForDate, routinePeriods, routinePresentation } from './routine-periods';
+import { routineForDate, routinePeriods, routinePresentation } from './routine-periods';
 import { hasCompleteTraining } from './training-completion';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma, type SalaTrainingRecord, type SalaTrainingRecordExercise } from '@prisma/client';
+import { Prisma, type SalaRoutineWeight, type SalaTrainingRecord, type SalaTrainingRecordExercise } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { TRAINING_WEIGHT_PATTERN, type SaveMonthlyTrainingWeightsDto, type CorrectTrainingRecordDto, type CreateTrainingRecordDto, type TrainingRecordQueryDto } from './training-record.dto';
+import { TRAINING_WEIGHT_PATTERN, type SaveRoutineWeightsDto, type RoutineExerciseWeightsDto, type CorrectTrainingRecordDto, type CreateTrainingRecordDto, type TrainingRecordQueryDto } from './training-record.dto';
 
 /** DATEs are UTC containers; timestamps must first be converted to the operational date. */
 export function trainingOperationalDate(value = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires', year: 'numeric', month: '2-digit', day: '2-digit' }).format(value);
 }
+const routineWeightInclude = {
+  exercises: { orderBy: { position: 'asc' }, include: { exerciseDefinition: { select: { name: true } } } },
+  weights: { orderBy: [{ updatedAt: 'desc' }, { weekNumber: 'asc' }] },
+} satisfies Prisma.RoutineDayInclude;
 const recordInclude = { exercises: { orderBy: { position: 'asc' as const } } };
 const summarySelect = { id: true, routineId: true, routineDayId: true, date: true, month: true, weekNumber: true, dayName: true, dayPosition: true, createdAt: true, updatedAt: true } as const;
 @Injectable()
@@ -21,18 +25,10 @@ export class TrainingRecordService {
       where: { id: { in: routineIds } },
       select: {
         id: true,
-        personId: true,
-        days: { select: { id: true, exercises: { select: {
-          id: true, exerciseDefinitionId: true, exerciseDefinition: { select: { requiresWeight: true } },
-        } } } },
-        trainingRecords: {
-          where: { date: null, month: { not: null }, weekNumber: { gte: 1, lte: 4 } },
+        days: {
           select: {
-            personId: true, routineDayId: true, month: true, weekNumber: true,
-            exercises: {
-              where: { weightKg: { not: null } },
-              select: { routineExerciseId: true, exerciseDefinitionId: true },
-            },
+            exercises: { select: { id: true, exerciseDefinition: { select: { requiresWeight: true } } } },
+            weights: { where: { weightKg: { not: null } }, select: { weekNumber: true, routineExerciseId: true } },
           },
         },
       },
@@ -146,54 +142,89 @@ export class TrainingRecordService {
       throw error;
     }
   }
-  async saveMonthlyWeights(personId: string, input: SaveMonthlyTrainingWeightsDto) {
-    if (!/^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(input.month)) throw new BadRequestException({ code: 'TRAINING_MONTH_INVALID', message: 'Elegí un mes válido.' });
-    if (!Array.isArray(input.weeks) || input.weeks.length !== 4 || new Set(input.weeks.map(w => w.weekNumber)).size !== 4 || input.weeks.some(w => !Number.isInteger(w.weekNumber) || w.weekNumber < 1 || w.weekNumber > 4)) throw new BadRequestException({ code: 'TRAINING_WEEKS_INVALID', message: 'Informá las cuatro semanas, sin repetirlas.' });
-    input.weeks.forEach(week => this.validateWeights(week));
-    try {
-      return await this.serialized(async tx => {
-        await tx.$queryRaw`SELECT id FROM people WHERE id = ${personId}::uuid FOR UPDATE`;
-        const routine = await tx.routine.findFirst({ where: { id: input.routineId, personId }, include: { days: { where: { id: input.routineDayId }, include: { exercises: { orderBy: { position: 'asc' }, include: { exerciseDefinition: true } } } } } });
-        const versions = routine ? await tx.routine.findMany({ where: { personId, onlineStudentId: routine.onlineStudentId } }) : [];
-        if (!routineAllowsMonth(versions, input.routineId, input.month)) throw new BadRequestException({ code: 'TRAINING_ROUTINE_PERIOD_INVALID', message: 'El mes no corresponde al período de esta rutina.' });
-        const day = routine?.days[0];
-        if (!day) throw new BadRequestException({ code: 'TRAINING_DAY_INVALID', message: 'Ese día no pertenece a tu rutina.' });
-        input.weeks.forEach(week => this.assertEntries(week, day.exercises.map(e => e.id)));
-        const where = { personId, routineId: input.routineId, routineDayId: input.routineDayId, month: input.month };
-        const existing = await tx.salaTrainingRecord.findMany({ where, include: recordInclude });
-        for (const week of input.weeks) {
-          const weights = new Map(week.exercises.map(e => [e.id, e.weightKg === null ? null : new Prisma.Decimal(e.weightKg.replace(',', '.'))]));
-          const record = existing.find(r => r.weekNumber === week.weekNumber);
-          if (!record) {
-            if ([...weights.values()].every(w => w === null)) continue;
-            await tx.salaTrainingRecord.create({ data: { ...where, date: null, weekNumber: week.weekNumber, dayName: day.name, dayPosition: day.position, exercises: { create: day.exercises.map(e => ({ ...this.snapshot(e), routineExerciseId: e.id, weightKg: weights.get(e.id) ?? null })) } } });
-          } else {
-            let changed = false;
-            for (const entry of record.exercises) {
-              if (!weights.has(entry.routineExerciseId)) continue;
-              const value = weights.get(entry.routineExerciseId) ?? null;
-              if (value === null ? entry.weightKg === null : entry.weightKg?.equals(value)) continue;
-              await tx.salaTrainingRecordExercise.update({ where: { id: entry.id }, data: { weightKg: value } });
-              changed = true;
-            }
-            const snapshotIds = new Set(record.exercises.map(e => e.routineExerciseId));
-            let position = Math.max(0, ...record.exercises.map(e => e.position));
-            for (const exercise of day.exercises) {
-              const weightKg = weights.get(exercise.id);
-              if (snapshotIds.has(exercise.id) || weightKg == null) continue;
-              await tx.salaTrainingRecordExercise.create({ data: { ...this.snapshot(exercise), recordId: record.id, routineExerciseId: exercise.id, position: ++position, weightKg } });
-              changed = true;
-            }
-            if (changed) await tx.salaTrainingRecord.update({ where: { id: record.id }, data: { updatedAt: new Date() } });
-          }
-        }
-        return (await tx.salaTrainingRecord.findMany({ where, include: recordInclude, orderBy: { weekNumber: 'asc' } })).map(record => this.serialize(record));
-      });
-    } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') throw new ConflictException({ code: 'TRAINING_DUPLICATE', message: 'Ya existe un registro para esa semana y día.' });
-      throw error;
-    }
+  async routineWeights(personId: string, routineId: string, dayId: string, access?: Prisma.RoutineWhereInput) {
+    const day = await this.prisma.routineDay.findFirst({
+      where: { id: dayId, routineId, routine: { AND: [{ personId }, access ?? {}] } },
+      include: routineWeightInclude,
+    });
+    if (!day) throw this.notFound();
+    return this.serializeRoutineWeights(day.exercises, day.weights);
   }
+
+  async saveRoutineWeights(personId: string, routineId: string, dayId: string, input: SaveRoutineWeightsDto) {
+    this.validateWeights({ exercises: input.changes });
+    this.validateWeights({ exercises: input.changes.map(change => ({ id: change.id, weightKg: change.previousWeightKg })) });
+    const slotKey = (id: string, week: number) => `${id}:${week}`;
+    const requested = new Set(input.changes.map(change => slotKey(change.id, change.weekNumber)));
+    if (requested.size !== input.changes.length || input.changes.some(({ weekNumber }) => !Number.isInteger(weekNumber) || weekNumber < 1 || weekNumber > 4)) {
+      throw new BadRequestException({ code: 'TRAINING_WEEKS_INVALID', message: 'Revisá las semanas indicadas. Cada casillero se puede guardar una sola vez.' });
+    }
+    const decimal = (value: string | null) => value === null ? null : new Prisma.Decimal(value.replace(',', '.'));
+    const equal = (a: Prisma.Decimal | null, b: Prisma.Decimal | null) => a === null ? b === null : b !== null && a.equals(b);
+    return this.prisma.$transaction(async tx => {
+      // Read after acquiring the same lock used by routine edits and modality changes.
+      await tx.$queryRaw`SELECT id FROM people WHERE id = ${personId}::uuid FOR UPDATE`;
+      const day = await tx.routineDay.findFirst({
+        where: { id: dayId, routineId, routine: { personId } },
+        include: routineWeightInclude,
+      });
+      if (!day) throw this.notFound();
+      const inPerson = await tx.salaParticipation.findFirst({
+        where: { personId, endDate: null, plan: { isOnline: false } }, select: { id: true },
+      });
+      const online = await tx.onlineStudent.findFirst({ where: { personId, endDate: null }, select: { id: true } });
+      const versions = await tx.routine.findMany({
+        where: { personId, OR: [...(inPerson ? [{ onlineStudentId: null }] : []), ...(online ? [{ onlineStudentId: online.id }] : [])] },
+        select: { id: true, onlineStudentId: true, cancelledAt: true, version: true, effectiveFrom: true },
+      });
+      const today = this.today();
+      const active = routineForDate(versions.filter(version => version.onlineStudentId === null), today)
+        ?? routineForDate(versions.filter(version => version.onlineStudentId !== null), today);
+      if (active?.id !== routineId) {
+        throw new ConflictException({ code: 'TRAINING_ROUTINE_CHANGED', message: 'Solo podés guardar pesos en tu rutina vigente.' });
+      }
+      const exercises = new Map(day.exercises.map(exercise => [exercise.id, exercise]));
+      const weights = new Map(day.weights.map(weight => [slotKey(weight.routineExerciseId, weight.weekNumber), weight]));
+      for (const change of input.changes) {
+        const exercise = exercises.get(change.id);
+        if (!exercise) throw new BadRequestException({ code: 'TRAINING_EXERCISES_INVALID', message: 'Los ejercicios no corresponden al día seleccionado. Revisá la rutina.' });
+        const key = slotKey(change.id, change.weekNumber);
+        const current = weights.get(key);
+        const weightKg = decimal(change.weightKg);
+        if (equal(current?.weightKg ?? null, weightKg)) continue;
+        if (!equal(current?.weightKg ?? null, decimal(change.previousWeightKg))) {
+          throw new ConflictException({ code: 'TRAINING_WEIGHT_CHANGED', message: 'Este peso cambió desde que abriste la rutina. Revisá el valor guardado antes de volver a editarlo.' });
+        }
+        const saved = current
+          ? await tx.salaRoutineWeight.update({ where: { id: current.id }, data: { weightKg } })
+          : await tx.salaRoutineWeight.create({ data: {
+            routineId, routineDayId: dayId, routineExerciseId: exercise.id,
+            exerciseName: exercise.exerciseDefinition.name, weekNumber: change.weekNumber, weightKg,
+          } });
+        weights.set(key, saved);
+      }
+      return this.serializeRoutineWeights(day.exercises, weights.values());
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+  }
+
+  private serializeRoutineWeights(
+    exercises: { id: string; exerciseDefinition: { name: string } }[],
+    weights: Iterable<SalaRoutineWeight>,
+  ): RoutineExerciseWeightsDto[] {
+    const rows = new Map<string, RoutineExerciseWeightsDto>(exercises.map(exercise => [
+      exercise.id, { id: exercise.id, exerciseName: exercise.exerciseDefinition.name, retired: false, weights: Array<string | null>(4).fill(null) },
+    ]));
+    for (const weight of weights) {
+      let row = rows.get(weight.routineExerciseId);
+      if (!row) {
+        row = { id: weight.routineExerciseId, exerciseName: weight.exerciseName, retired: true, weights: Array<string | null>(4).fill(null) };
+        rows.set(row.id, row);
+      }
+      row.weights[weight.weekNumber - 1] = weight.weightKg?.toFixed() ?? null;
+    }
+    return [...rows.values()];
+  }
+
   async correct(personId: string, id: string, input: CorrectTrainingRecordDto) {
     this.validateWeights(input);
     return this.prisma.$transaction(async tx => {

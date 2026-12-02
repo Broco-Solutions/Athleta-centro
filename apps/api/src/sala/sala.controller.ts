@@ -2,7 +2,7 @@ import { ChangeStudentModalityDto, StudentModalityEnvelopeDto, OnlineStudentEnro
 import { SalaCatalogPlanListEnvelopeDto, UpdateActiveRoutineExercisesDto, UpdateScheduledRoutineDto } from './sala.dto';
 import { MovementPatternDto, MovementPatternEnvelopeDto, MovementPatternListEnvelopeDto } from './sala.dto';
 import { TrainingRecordService } from './training-record.service';
-import { TrainingMonthQueryDto, TrainingRecordMonthEnvelopeDto, TrainingRecordQueryDto, TrainingRecordEnvelopeDto, TrainingRecordListEnvelopeDto } from './training-record.dto';
+import { RoutineDayWeightsEnvelopeDto, TrainingMonthQueryDto, TrainingRecordMonthEnvelopeDto, TrainingRecordQueryDto, TrainingRecordEnvelopeDto, TrainingRecordListEnvelopeDto } from './training-record.dto';
 import { RegisterPaperHealthDeclarationDto, HealthDeclarationStatusEnvelopeDto, HealthDeclarationListEnvelopeDto, HealthDeclarationDetailEnvelopeDto } from './health-declaration/health-declaration.dto';
 import type { Permission } from '../team/permissions';
 import { Body, HttpCode, Controller, Delete, Get, Param, Patch, Post, Put, Query, Req, UseGuards, ParseUUIDPipe } from '@nestjs/common';
@@ -92,6 +92,17 @@ export class SalaController {
   async trainingMonth(@Param('personId', ParseUUIDPipe) personId: string, @Query() query: TrainingMonthQueryDto, @CurrentActor() actor: InternalActor) { await this.sala.assertPersonVisible(personId, actor); return { data: await this.training.listMonth(personId, query.month, this.sala.trainingAccess(actor)) }; }
   @Get('people/:personId/training-records/:id') @RequirePermissions('SALA_ROUTINE_READ') @ApiOperation({ operationId: 'getPersonTrainingRecord' }) @ApiParam({ name: 'personId', type: String, format: 'uuid' }) @ApiParam({ name: 'id', type: String, format: 'uuid' }) @ApiOkResponse({ type: TrainingRecordEnvelopeDto })
   async trainingDetail(@Param('personId', ParseUUIDPipe) personId: string, @Param('id', ParseUUIDPipe) id: string, @CurrentActor() actor: InternalActor) { await this.sala.assertPersonVisible(personId, actor); return { data: await this.training.detail(personId, id, this.sala.trainingAccess(actor)) }; }
+  @Get('people/:personId/routines/:routineId/days/:dayId/weights')
+  @RequirePermissions('SALA_ROUTINE_READ')
+  @ApiOperation({ operationId: 'getPersonRoutineWeights' })
+  @ApiParam({ name: 'personId', type: String, format: 'uuid' })
+  @ApiParam({ name: 'routineId', type: String, format: 'uuid' })
+  @ApiParam({ name: 'dayId', type: String, format: 'uuid' })
+  @ApiOkResponse({ type: RoutineDayWeightsEnvelopeDto })
+  async routineWeights(@Param('personId', ParseUUIDPipe) personId: string, @Param('routineId', ParseUUIDPipe) routineId: string, @Param('dayId', ParseUUIDPipe) dayId: string, @CurrentActor() actor: InternalActor) {
+    await this.sala.assertPersonVisible(personId, actor);
+    return { data: await this.training.routineWeights(personId, routineId, dayId, this.sala.trainingAccess(actor)) };
+  }
   @Get('people/:personId/routines') @RequirePermissions('SALA_ROUTINE_READ') @ApiOperation({ operationId: 'listPersonSalaRoutines' }) @ApiParam({ name: 'personId', type: String, format: 'uuid' }) @ApiQuery({ name: 'onlineStudentId', required: false, schema: { type: 'string', format: 'uuid' } }) @ApiOkResponse({ type: SalaRoutineListEnvelopeDto })
   async routines(@Param('personId', ParseUUIDPipe) personId: string, @Query('onlineStudentId', new ParseUUIDPipe({ optional: true })) onlineStudentId: string | undefined, @CurrentActor() actor: InternalActor) {
     return { data: await this.sala.listRoutines(personId, actor, onlineStudentId) };
