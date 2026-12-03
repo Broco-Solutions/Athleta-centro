@@ -1,36 +1,46 @@
 # Despliegue de pesos por rutina
 
-La preparación temporal de casos mensuales y la reproducción del esquema previo están en [Pruebas del registro mensual de pesos en Ramiro](./RAMIRO_PESOS_MENSUALES.md).
+La migración `20261203122752_chronological_routine_weights` corrige la carga de `20261202125559_routine_weights`, que permanece publicada con su checksum original. La corrección reutiliza `sala_routine_weights`.
 
-La migración `20261202125559_routine_weights` crea `sala_routine_weights` y carga los pesos en la misma transacción. Las tablas de entrenamientos históricos conservan sus filas y sus identificadores.
+Cada combinación de alumno, rutina, día y ocurrencia del ejercicio tiene su propia secuencia. Los pesos mensuales positivos se ordenan por mes, semana e identificadores históricos. Los primeros cuatro ocupan las semanas operativas 1 a 4. Los nulos y ceros históricos quedan fuera del ordenamiento. Los positivos repetidos conservan cada entrada y los decimales conservan la precisión de PostgreSQL. Las semanas originales 5 y 6 participan con el mismo criterio. Los positivos excedentes y los registros con fecha individual siguen disponibles en el historial.
 
-Por rutina, la carga agrupa las semanas originales por mes y número de semana. Una semana con al menos un peso cargado en cualquier día o ejercicio cuenta como utilizada, incluido un cero explícito. Se omiten las semanas completamente vacías. Se toman las últimas cuatro semanas utilizadas y se numeran de 1 a 4 en orden cronológico, con una sola correspondencia para toda la rutina. Las semanas anteriores siguen en el historial con su mes y número originales. El verificador informa su cantidad en `semanas_anteriores_solo_en_historial`. Una rutina con pesos operativos conserva su alineación si se repite la carga.
+La migración compara el conjunto completo de casilleros por rutina. Exige que coincidan las claves de casillero, los nombres de los snapshots, los pesos y los timestamps. Si los casilleros ya están alineados, conserva las filas. Si la rutina carece de casilleros, inserta los esperados. Si el conjunto coincide exactamente con el publicado, corrige sus casilleros derivados y conserva los UUID de los casilleros que siguen existiendo. El backfill publicado generó UUID aleatorios, por lo que se compara la identidad de cada casillero mediante su clave única. Las demás diferencias y las referencias históricas incompatibles abortan toda la transacción. Una ocurrencia retirada puede conservar sus pesos si se puede identificar inequívocamente desde el historial y el día pertenece a la rutina.
 
-Los registros con fecha de entrenamiento siguen disponibles en el historial y se excluyen de la carga inicial. Las semanas mensuales 5 y 6 participan en el orden si contienen datos. Las filas con referencias incompatibles se conservan en el historial y se informan como ambiguas. Una ocurrencia retirada conserva su ID y nombre en los snapshots. Si su día y rutina coinciden y su semana está entre las recuperadas, sus pesos aparecen bajo **Ejercicios retirados**.
+El selector de mes del Portal determina qué rutinas se muestran. Cada rutina conserva los mismos pesos operativos dondequiera que se consulte. Las ediciones de la rutina vigente usan los cuatro casilleros operativos y admiten cero. **Mis entrenamientos** y el historial de Gestión permiten consultar los registros originales y los casilleros por rutina, incluso para rutinas reemplazadas. El aviso de registro completo conserva el criterio mensual documentado.
 
-## Ensayo y corte
+## Ensayo aislado antes del commit
 
-1. Con autorización de despliegue, ensayar el procedimiento en una restauración aislada, usando PostgreSQL de la misma versión mayor. Aplicar las mismas reglas de acceso y retención que a la base de origen.
-2. Durante la ventana productiva, detener las escrituras del API anterior antes del respaldo y mantenerlas suspendidas hasta que todas sus instancias se hayan reemplazado. Esto cubre el guardado mensual, las correcciones y los cambios de rutina mientras se toma la referencia.
-3. Generar un respaldo completo en formato custom con `pg_dump`, almacenarlo cifrado y verificar que puede restaurarse con `pg_restore --exit-on-error` en una base aislada. Usar credenciales aprobadas fuera del historial de la terminal. Conservar el respaldo durante la ventana de recuperación.
-4. Ejecutar el verificador con `DATABASE_URL` explícita, preferentemente con credenciales de solo lectura. Guardar la referencia en un archivo privado fuera del repo. El verificador informa solo totales en la terminal. El archivo contiene huellas de las filas y debe tener el mismo tratamiento que el respaldo. Si el informe detecta inconsistencias, revisar en la restauración antes de autorizar el corte.
+Usar una restauración desechable de PostgreSQL de la misma versión mayor, con la migración `20261202125559_routine_weights` aplicada y la correctiva pendiente. Para las pruebas automatizadas, usar el PostgreSQL sintético del runner. Ejecutar desde la raíz del repositorio.
 
-   ```bash
-   pnpm --filter @athleta/api exec tsx scripts/verify-routine-weights.ts before /ruta/privada/pesos-antes.json
-   ```
+```bash
+git branch --show-current
+git status --short
+git diff --check
+pnpm test:integration -- --runTestsByPath test/training-record.integration-spec.ts
+pnpm --filter @athleta/web test src/app/portal/sala/rutina/page.test.tsx src/app/portal/sala/entrenamientos/page.test.tsx src/features/sala/training-record-history.test.tsx
+pnpm test:e2e -- e2e/training-record.spec.ts
+pnpm check
+```
 
-5. Con la conexión de migraciones del ambiente autorizado, ejecutar `pnpm db:migrate`. Este paso aplica la estructura y la inicialización. Si falla, PostgreSQL revierte ambas dentro de la transacción. Usar el flujo de recuperación de Prisma Migrate para resolver el intento fallido antes de reintentar.
-6. Antes de habilitar escrituras en la nueva versión del Portal, ejecutar la comparación con la misma referencia.
+En la restauración, configurar `DATABASE_URL` con la conexión exclusiva de la base aislada. El verificador ejecuta todas sus consultas en una transacción de solo lectura y registra en la terminal únicamente las cantidades. El archivo privado incluye identidades, huellas, pesos individuales y los casilleros previstos. Guardarlo fuera del repo con los mismos controles de acceso y retención del respaldo. Cada ejecución de `simulate` o `before` necesita una ruta de salida nueva.
 
-   ```bash
-   pnpm --filter @athleta/api exec tsx scripts/verify-routine-weights.ts after /ruta/privada/pesos-antes.json
-   ```
+```bash
+umask 077
+audit_dir=$(mktemp -d)
+pnpm --filter @athleta/api exec prisma migrate status
+pnpm --filter @athleta/api exec tsx scripts/verify-routine-weights.ts simulate "$audit_dir/pesos-antes.json"
+pnpm db:migrate
+pnpm --filter @athleta/api exec tsx scripts/verify-routine-weights.ts after "$audit_dir/pesos-antes.json"
+```
 
-   Verificar que `conflictos_e_inconsistencias` sea cero, que todos los registros, ejercicios y pesos históricos figuren intactos, y que `pesos_recuperados_exactos` coincida con `pesos_esperados`. Esta comparación exacta se realiza antes de que el Portal reciba guardados nuevos.
-7. Habilitar la nueva API y ejecutar la prueba funcional en el entorno verificado. Abrir en diciembre una rutina con las semanas 1 a 3 cargadas en noviembre y una carga en diciembre. Verificar que la carga de diciembre figure en la semana 4 de la rutina y que ambos meses se conserven en **Mis entrenamientos**. Una rutina con una sola carga de noviembre debe mostrarla en la semana 1 y permitir agregar la siguiente en la semana 2. Confirmar desde una nueva sesión que persiste una edición en una cuenta sintética. Verificar también **Ver pesos** desde la ficha del alumno y comprobar que otra rutina muestra sus propios pesos antes de habilitar el frontend público.
+Ejecutar los comandos en orden y detenerse si la simulación indica conflictos o referencias incompatibles. Antes de migrar, revisar la asignación individual y el recuento de adicionales en el informe privado. Después, comprobar que `conflictos_e_inconsistencias`, las filas históricas nuevas o modificadas y los casilleros con diferencias sean cero. La fase `after` compara las huellas de ambas tablas originales, el valor y timestamp exactos de cada casillero y los UUID de las filas que debían conservarse. Las diferencias se revisan en la restauración con el respaldo y el informe privado.
 
-## Vuelta temporal
+## Respaldo y corte autorizado
 
-- Conservar ambas estructuras y hacer otro respaldo que incluya los valores operativos registrados tras el corte.
-- Para volver temporalmente a la interfaz anterior, mantener la API nueva y servir el frontend previo en modo de consulta para pesos. El endpoint de guardado mensual conserva la ruta y devuelve `409 TRAINING_RELOAD_REQUIRED`. Los listados y el detalle histórico siguen disponibles. Mantener disponible la consulta operativa desde una instancia de la interfaz nueva o el endpoint autorizado.
-- Para revertir también la API, suspender las escrituras de pesos durante toda la reversión. La API previa solo conoce los registros mensuales y no puede mostrar ni editar valores operativos. Volver a publicar la API y el frontend nuevos para reanudar guardados. Conservar la base actual y el registro de la migración para recuperar inmediatamente los pesos nuevos.
+1. Pausar las escrituras de pesos y los cambios de rutinas desde el respaldo hasta que se complete la verificación posterior y se reemplacen las instancias previas de la aplicación.
+2. Con la conexión autorizada, tomar un respaldo PostgreSQL completo con `pg_dump --format=custom --file=<archivo-privado>`. Conservarlo cifrado y ensayar la restauración con `pg_restore --exit-on-error --dbname=<base-aislada> <archivo-privado>` sobre una base vacía y desechable. Suministrar las credenciales por el mecanismo aprobado del entorno.
+3. Ejecutar `before` (equivalente a `simulate`) con una conexión de lectura y guardar la referencia privada. Un resultado con conflictos exige revisar el respaldo en aislamiento y detener el corte.
+4. Ejecutar `pnpm db:migrate` con la conexión autorizada y luego `after` con la misma referencia. La migración toma bloqueos PostgreSQL contra escrituras concurrentes. Ante un error se revierte la corrección completa. Revisar el estado de Prisma y resolver la causa según el flujo de recuperación del ambiente antes de reintentar.
+5. Verificar el selector de meses, los cuatro casilleros, el historial del Portal y **Ver pesos** de Gestión. Probar la persistencia al volver a iniciar sesión en el ensayo aislado. Mantener el respaldo y los informes durante la ventana de recuperación.
+
+Ante una reversión de la aplicación, conservar la base y el historial de migraciones. Tomar otro respaldo que incluya los pesos operativos guardados tras el corte y pausar las escrituras hasta volver a servir una versión que use los casilleros operativos.

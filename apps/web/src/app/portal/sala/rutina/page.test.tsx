@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
-import type { SaveMonthlyTrainingWeightsDto, TrainingRecordDetailDto, TrainingRoutineVersionDto } from '@athleta/api-client';
+import type { SaveRoutineWeightsDto, RoutineExerciseWeightsDto, TrainingRoutineVersionDto } from '@athleta/api-client';
 import PortalRoutine from './page';
 vi.mock('next/navigation', () => ({ usePathname: () => '/portal/sala/rutina' }));
 const base = 'http://localhost:3000/api/portal';
@@ -13,11 +13,11 @@ function routine(n: number, effectiveFrom: string): TrainingRoutineVersionDto {
 }
 const server = setupServer();
 const nativeFetch = globalThis.fetch;
-let records: TrainingRecordDetailDto[];
+let records: Map<string, RoutineExerciseWeightsDto[]>;
 let routines: TrainingRoutineVersionDto[];
-let saves: SaveMonthlyTrainingWeightsDto[];
+let saves: SaveRoutineWeightsDto[];
 let today: string;
-let months: string[];
+const weightsPath = `${base}/sala/routines/:routineId/days/:dayId/weights`;
 function renderRoutine(client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
   render(<QueryClientProvider client={client}><PortalRoutine/></QueryClientProvider>); return client;
 }
@@ -26,16 +26,30 @@ beforeAll(() => {
   server.listen({ onUnhandledRequest: 'error' });
 });
 beforeEach(() => {
-  records = []; saves = []; months = []; today = '2026-11-03'; routines = [routine(1, '2026-10-01')];
+  records = new Map(); saves = []; today = '2026-11-03'; routines = [routine(1, '2026-10-01')];
   server.use(
     http.get(`${base}/auth/session`, () => HttpResponse.json({ data: { csrfToken: 'csrf' } })),
-    http.get(`${base}/sala/training-context`, () => HttpResponse.json({ data: { today, routines, routine: null } })),
-    http.get(`${base}/sala/training-records/month`, ({ request }) => { const month = new URL(request.url).searchParams.get('month')!; months.push(month); return HttpResponse.json({ data: records.filter(r => r.month === month || r.date?.startsWith(month)) }); }),
-    http.put(`${base}/sala/training-records/monthly`, async ({ request }) => {
+    http.get(`${base}/sala/training-context`, () => {
+      const active = [...routines].reverse().find(r => r.effectiveFrom <= today && (!r.effectiveUntil || today < r.effectiveUntil));
+      return HttpResponse.json({ data: { today, routines, routine: active ?? null } });
+    }),
+    http.get(weightsPath, ({ params }) => HttpResponse.json({ data: records.get(`${params.routineId}:${params.dayId}`) ?? [] })),
+    http.put(weightsPath, async ({ request, params }) => {
       expect(request.headers.get('x-csrf-token')).toBe('csrf');
-      const body = await request.json() as SaveMonthlyTrainingWeightsDto; saves.push(body);
-      records = body.weeks.filter(w => w.exercises.some(e => e.weightKg !== null)).map(w => ({ id: `record-${w.weekNumber}`, routineId: body.routineId, routineDayId: body.routineDayId, month: body.month, weekNumber: w.weekNumber, date: null, dayName: 'Fuerza', dayPosition: 1, createdAt: '', updatedAt: '', exercises: w.exercises.map(e => ({ ...exercise, id: `saved-${e.id}`, routineExerciseId: e.id, weightKg: e.weightKg })) }));
-      return HttpResponse.json({ data: records });
+      const body = await request.json() as SaveRoutineWeightsDto;
+      saves.push(body);
+      const key = `${params.routineId}:${params.dayId}`;
+      const rows = records.get(key) ?? [];
+      for (const change of body.changes) {
+        let row = rows.find(entry => entry.id === change.id);
+        if (!row) {
+          row = { id: change.id, exerciseName: '', retired: false, weights: [null, null, null, null] };
+          rows.push(row);
+        }
+        row.weights[change.weekNumber - 1] = change.weightKg;
+      }
+      records.set(key, rows);
+      return HttpResponse.json({ data: rows });
     }),
   );
 });
@@ -52,10 +66,11 @@ it('has a single routine without period selector and four initially empty fields
   expect(screen.queryByLabelText(/Semana [56]/)).not.toBeInTheDocument();
   inputs.forEach(input => { expect(input).toHaveValue(''); expect(input).toBeEnabled(); });
   expect(screen.queryByText(/26\/10/)).not.toBeInTheDocument(); expect(screen.queryByLabelText('Fecha del entrenamiento')).not.toBeInTheDocument();
-  expect(months).toEqual(['2026-11']);
 });
 it.each(['2026-11-03', '2026-11-16'])('selects the effective version on %s and keeps days from exactly one version', async date => {
   today = date; routines = [routine(1, '2026-11-01'), routine(2, '2026-11-15')];
+  records.set('r1:d1', [{ id: 'e1', exerciseName: 'Press', retired: false, weights: ['25', null, null, null] }]);
+  records.set('r2:d2', [{ id: 'e2', exerciseName: 'Remo', retired: false, weights: ['35', null, null, null] }]);
   renderRoutine(); const expected = date.endsWith('03') ? 1 : 2;
   await screen.findByRole('heading', { name: `Fuerza ${expected}` });
   const periods = screen.getByRole('region', { name: 'Períodos de rutina' }); expect(within(periods).getAllByRole('button')).toHaveLength(2);
@@ -64,6 +79,7 @@ it.each(['2026-11-03', '2026-11-16'])('selects the effective version on %s and k
   fireEvent.click(within(periods).getByRole('button', { name: new RegExp(`Rutina ${expected === 1 ? 2 : 1}$`) }));
   await screen.findByRole('heading', { name: `Fuerza ${expected === 1 ? 2 : 1}` });
   await open(expected === 1 ? 'Remo' : 'Press'); expect(screen.getAllByRole('textbox')).toHaveLength(4);
+  expect(screen.getByLabelText(/Semana 1/)).toHaveValue(expected === 1 ? '35' : '25');
 });
 it('hides zero-period versions and keeps future assignment from replacing today', async () => {
   routines = [routine(1, '2026-10-01'), routine(2, '2026-10-01'), routine(3, '2026-12-01')];
@@ -71,19 +87,22 @@ it('hides zero-period versions and keeps future assignment from replacing today'
   expect(screen.queryByRole('region', { name: 'Períodos de rutina' })).not.toBeInTheDocument();
   expect(screen.getByRole('navigation', { name: 'Días de la rutina' })).not.toHaveTextContent('Fuerza 1');
 });
-it('saves all four weeks in one request, keeps open cards and resets only after success', async () => {
+it('saves changes in one request and reads the same four slots across months and a new session', async () => {
   renderRoutine(); await open();
   fireEvent.change(screen.getByLabelText(/Semana 2/), { target: { value: '42,5' } });
   fireEvent.change(screen.getByLabelText(/Semana 4/), { target: { value: '0' } });
   fireEvent.click(screen.getAllByRole('button', { name: 'Guardar pesos' })[0]!);
   await screen.findByText('Pesos guardados correctamente.');
-  expect(saves).toHaveLength(1); expect(saves[0]?.weeks).toHaveLength(4); expect(saves[0]?.weeks.map(week => week.weekNumber)).toEqual([1, 2, 3, 4]);
-  expect(saves[0]?.weeks[1]?.exercises[0]?.weightKg).toBe('42.5'); expect(saves[0]?.weeks[3]?.exercises[0]?.weightKg).toBe('0'); expect(saves[0]?.weeks[0]?.exercises[0]?.weightKg).toBeNull();
+  expect(saves).toEqual([{ changes: [
+    { id: 'e1', weekNumber: 2, weightKg: '42.5', previousWeightKg: null },
+    { id: 'e1', weekNumber: 4, weightKg: '0', previousWeightKg: null },
+  ] }]);
   expect(screen.getByLabelText(/Semana 2/)).toHaveValue('42,5');
   expect(screen.getByRole('button', { name: /^Press/ })).toHaveAttribute('aria-expanded', 'true');
   fireEvent.click(screen.getByRole('button', { name: 'Mes siguiente' })); await open();
-  screen.getAllByRole('textbox').forEach(input => expect(input).toHaveValue(''));
-  fireEvent.click(screen.getByRole('button', { name: 'Mes anterior' })); await open(); expect(screen.getByLabelText(/Semana 2/)).toHaveValue('42,5');
+  expect(screen.getAllByRole('textbox').map(input => (input as HTMLInputElement).value)).toEqual(['', '42,5', '', '0']);
+  cleanup(); renderRoutine(); await open();
+  expect(screen.getByLabelText(/Semana 2/)).toHaveValue('42,5');
 });
 it('preserves drafts and manual period choice through refetch and cancelled context changes', async () => {
   routines = [routine(1, '2026-11-01'), routine(2, '2026-11-15')]; const client = renderRoutine(); await open();
@@ -103,7 +122,7 @@ it('retrospectively uses the first prescription without changing its effective d
   expect(screen.getAllByRole('textbox')).toHaveLength(4); expect(routines[0]?.effectiveFrom).toBe('2026-11-03');
 });
 it('keeps all values and open cards on network error and invalid input', async () => {
-  server.use(http.put(`${base}/sala/training-records/monthly`, () => HttpResponse.json({ message: 'Error de guardado' }, { status: 500 })));
+  server.use(http.put(weightsPath, () => HttpResponse.json({ message: 'Error de guardado' }, { status: 500 })));
   renderRoutine(); await open(); fireEvent.change(screen.getByLabelText(/Semana 3/), { target: { value: '-1' } });
   fireEvent.click(screen.getAllByRole('button', { name: 'Guardar pesos' })[0]!); await screen.findByText('Ingresá un peso válido, sin valores negativos.');
   expect(screen.getByLabelText(/Semana 3/)).toHaveValue('-1');
@@ -151,7 +170,7 @@ it('keeps the routine editable through the review and offers its weights after r
   fireEvent.click(screen.getAllByRole('button', { name: 'Guardar pesos' })[0]!);
   await waitFor(() => expect(saves).toHaveLength(2));
   await screen.findByText('Pesos guardados correctamente.');
-  expect(saves[1]?.weeks[0]?.exercises[0]?.weightKg).toBe('46');
+  expect(saves[1]?.changes).toEqual([{ id: 'e1', weekNumber: 1, weightKg: '46', previousWeightKg: '42' }]);
 
   today = '2026-12-20';
   routines = [{ ...current, status: 'HISTORICAL' }, { ...routine(2, '2026-12-20'), status: 'ACTIVE' }];
@@ -180,7 +199,7 @@ it('shows the warm-up before the rest of each day and saves weights without fill
   fireEvent.change(screen.getByLabelText(/Semana 1.*Press/), { target: { value: '38' } });
   fireEvent.click(screen.getAllByRole('button', { name: 'Guardar pesos' })[0]!);
   await waitFor(() => expect(saves).toHaveLength(1));
-  expect(saves[0]!.weeks[0]!.exercises).toEqual([{ id: 'mobility-d1', weightKg: null }, { id: 'e1', weightKg: '38' }]);
+  expect(saves[0]!.changes).toEqual([{ id: 'e1', weekNumber: 1, weightKg: '38', previousWeightKg: null }]);
   fireEvent.click(screen.getByRole('button', { name: 'Movilidad 1' }));
   expect(await screen.findByRole('heading', { name: 'Entrada en calor' })).toBeVisible();
 });
