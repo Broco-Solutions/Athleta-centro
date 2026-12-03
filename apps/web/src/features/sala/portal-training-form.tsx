@@ -1,12 +1,12 @@
 'use client';
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Button } from '@athleta/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { savePortalRoutineWeights, createPortalTrainingRecord, getPortalTrainingContext, type TrainingContextDto, type RoutineWeightChangeDto, type TrainingRoutineDayDto, type TrainingWeightDto } from '@athleta/api-client';
+import { savePortalMonthlyTrainingWeights, createPortalTrainingRecord, getPortalTrainingContext, type TrainingContextDto, type TrainingRecordDetailDto, type TrainingWeightDto } from '@athleta/api-client';
 import { portalFetch } from '../../app/portal/portal-ui';
-import { RoutineTrainingWeightsForm, TrainingWeightsForm } from './training-weights-form';
-import { TrainingRequestError, portalRoutineWeights, portalRoutineWeightsKey, trainingDate, trainingResponse } from './training-record-api';
+import { MonthlyTrainingWeightsForm, TrainingWeightsForm } from './training-weights-form';
+import { TrainingRequestError, trainingDate, trainingResponse } from './training-record-api';
+import { monthlyTrainingSlots } from './training-month';
 
 const linkClass = 'inline-flex min-h-11 items-center rounded-md border bg-white px-3 text-sm font-medium';
 export function Saved(): React.JSX.Element {
@@ -23,45 +23,16 @@ export function useTrainingSave() {
   const refresh = async () => { await Promise.all([client.invalidateQueries({ queryKey: ['portal', 'training-records'] }), client.invalidateQueries({ queryKey: ['portal', 'training-context'], predicate: query => query.queryKey[2] !== 'initial' }), client.invalidateQueries({ queryKey: ['sala-training-records'] })]); };
   return { options, refresh, session };
 }
-export function RoutineTraining({ routineId, day, editable, onDirtyChange, onPendingChange }: {
-  routineId: string; day: TrainingRoutineDayDto; editable: boolean;
+export function MonthlyTraining({ routineId, day, month, records, onDirtyChange, onPendingChange }: {
+  routineId: string; day: import('@athleta/api-client').TrainingRoutineDayDto; month: string; records: TrainingRecordDetailDto[];
   onDirtyChange: (dirty: boolean) => void; onPendingChange: (pending: boolean) => void;
 }): React.JSX.Element {
-  const client = useQueryClient();
-  const { options, session } = useTrainingSave();
-  const queryKey = portalRoutineWeightsKey(routineId, day.id);
-  const weights = useQuery({
-    queryKey,
-    queryFn: ({ signal }) => portalRoutineWeights(routineId, day.id, signal),
-  });
-  const mutation = useMutation({
-    mutationFn: async (changes: RoutineWeightChangeDto[]) => {
-      try {
-        return trainingResponse(await savePortalRoutineWeights(routineId, day.id, { changes }, options())).data;
-      } catch (error) {
-        if (error instanceof TrainingRequestError) throw error;
-        throw new Error('No pudimos guardar los pesos. Revisá la conexión e intentá nuevamente.');
-      }
-    },
-    onSuccess: async saved => {
-      await client.cancelQueries({ queryKey, exact: true });
-      client.setQueryData(queryKey, saved);
-    },
-  });
+  const { options, refresh, session } = useTrainingSave();
+  const mutation = useMutation({ mutationFn: async (weeks: import('@athleta/api-client').MonthlyTrainingWeekDto[]) => trainingResponse(await savePortalMonthlyTrainingWeights({ routineId, routineDayId: day.id, month, weeks }, options())), onSuccess: refresh });
   useEffect(() => { onPendingChange(mutation.isPending); }, [mutation.isPending, onPendingChange]);
-  if (!weights.data) {
-    if (weights.isError) return <div role="alert"><p>No pudimos cargar los pesos de la rutina.</p><Button variant="secondary" onClick={() => void weights.refetch()}>Reintentar</Button></div>;
-    return <p role="status">Cargando pesos de la rutina…</p>;
-  }
-  return <RoutineTrainingWeightsForm
-    exercises={day.exercises} rows={weights.data} editable={editable}
-    pending={mutation.isPending || (editable && !session.data?.csrfToken)}
-    saved={mutation.isSuccess} onDirtyChange={onDirtyChange}
-    onSave={changes => mutation.mutateAsync(changes)}
-  >
-    {weights.isRefetchError ? <p role="alert">No pudimos actualizar los pesos guardados.</p> : null}
-    <SaveError error={mutation.error}/>
-  </RoutineTrainingWeightsForm>;
+  return <MonthlyTrainingWeightsForm exercises={day.exercises} slots={monthlyTrainingSlots(records, routineId, day.id, month)} pending={mutation.isPending || !session.data?.csrfToken} onDirtyChange={onDirtyChange} onSave={async weeks => { await mutation.mutateAsync(weeks); }}>
+    {mutation.isSuccess ? <p role="status">Pesos guardados correctamente.</p> : null}<SaveError error={mutation.error}/>
+  </MonthlyTrainingWeightsForm>;
 }
 
 export function NewTraining({ initial, selectedDay }: { initial: TrainingContextDto; selectedDay: string | null }): React.JSX.Element {

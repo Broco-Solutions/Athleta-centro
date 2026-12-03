@@ -11223,27 +11223,17 @@ export const savePortalRoutineWeights = async (routineId: string,
 
 
 
-/**
- * @deprecated
- */
 export type savePortalMonthlyTrainingWeightsResponse200 = {
   data: TrainingRecordMonthEnvelopeDto
   status: 200
 }
 
-export type savePortalMonthlyTrainingWeightsResponse409 = {
-  data: void
-  status: 409
-}
-
 export type savePortalMonthlyTrainingWeightsResponseSuccess = (savePortalMonthlyTrainingWeightsResponse200) & {
   headers: Headers;
 };
-export type savePortalMonthlyTrainingWeightsResponseError = (savePortalMonthlyTrainingWeightsResponse409) & {
-  headers: Headers;
-};
+;
 
-export type savePortalMonthlyTrainingWeightsResponse = (savePortalMonthlyTrainingWeightsResponseSuccess | savePortalMonthlyTrainingWeightsResponseError)
+export type savePortalMonthlyTrainingWeightsResponse = (savePortalMonthlyTrainingWeightsResponseSuccess)
 
 export const getSavePortalMonthlyTrainingWeightsUrl = () => {
 

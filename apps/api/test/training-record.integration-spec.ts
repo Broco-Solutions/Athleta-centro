@@ -160,7 +160,7 @@ describe('Sala training history (isolated PostgreSQL)', () => {
     expect(await student()).toMatchObject({ routineChangeInDays: null, routineTrainingComplete: false });
   });
 
-  it('completes only classified current occurrences with four non-null routine slots, without ending the routine', async () => {
+  it('completes only classified current occurrences with four non-null monthly slots, without ending the routine', async () => {
     const f = await fixture();
     const active = async () => (await sala.listStudents()).find(row => row.id === f.person.id);
     const first = f.routine.days[0]!;
@@ -170,22 +170,30 @@ describe('Sala training history (isolated PostgreSQL)', () => {
       preserved, { name: 'Otro día', exercises: [{ exerciseDefinitionId: f.a.id }] },
     ] });
     const second = (await sala.listRoutines(f.person.id))[0]!.days[1]!;
-    const saveSlots = async (day: typeof first, count: number) => {
-      const current = await training.routineWeights(f.person.id, f.routine.id, day.id);
-      const changes = day.exercises.filter(exercise => exercise.exerciseDefinitionId === f.a.id).flatMap(exercise =>
-        Array.from({ length: count }, (_, week) => ({
-          id: exercise.id, weekNumber: week + 1, weightKg: '0',
-          previousWeightKg: current.find(row => row.id === exercise.id)?.weights[week] ?? null,
+    const saveSlots = (day: typeof first, month: string, count: number, omitLastRequired = false) =>
+      saveMonth(f, {
+        routineId: f.routine.id, routineDayId: day.id, month,
+        weeks: Array.from({ length: 4 }, (_, i) => ({
+          weekNumber: i + 1,
+          exercises: day.exercises.map((e, j) => ({
+            id: e.id,
+            weightKg: i < count && e.exerciseDefinitionId === f.a.id && !(omitLastRequired && i === count - 1 && j === 2) ? '0' : null,
+          })),
         })),
-      );
-      await training.saveRoutineWeights(f.person.id, f.routine.id, day.id, { changes });
-    };
-    await saveSlots(first, 2);
-    await saveSlots(second, 4);
+      }).expect(200);
+    // Four operational slots cannot contribute to the monthly notice.
+    await training.saveRoutineWeights(f.person.id, f.routine.id, first.id, {
+      changes: first.exercises.flatMap(exercise => [1, 2, 3, 4].map(weekNumber => ({
+        id: exercise.id, weekNumber, weightKg: '99', previousWeightKg: null,
+      }))),
+    });
+    await saveSlots(first, '2026-10', 2);
+    await saveSlots(first, '2026-11', 2, true);
+    await saveSlots(second, '2026-10', 4);
     expect(await active()).toMatchObject({ routineTrainingComplete: false });
     await sala.updateExerciseDefinition(f.b.id, { name: f.b.name, requiresWeight: false });
     expect(await active()).toMatchObject({ routineTrainingComplete: false });
-    await saveSlots(first, 4);
+    await saveSlots(first, '2026-11', 2);
     expect(await active()).toMatchObject({ routineStatus: 'ACTIVE', routineChangeInDays: null, routineTrainingComplete: true });
 
     const secondDay = { id: second.id, exercises: second.exercises.map(e => ({ id: e.id })) };
@@ -194,11 +202,12 @@ describe('Sala training history (isolated PostgreSQL)', () => {
     ] });
     expect(await active()).toMatchObject({ routineTrainingComplete: false });
     const afterEdit = (await sala.listRoutines(f.person.id))[0]!.days[1]!;
-    await saveSlots(afterEdit, 4);
+    await saveSlots(afterEdit, '2026-10', 4);
     expect(await active()).toMatchObject({ routineTrainingComplete: true });
+    const weights = await training.listMonth(f.person.id, '2026-10');
     await sala.updateActiveRoutineExercises(f.routine.id, { days: [preserved, secondDay] });
     expect(await active()).toMatchObject({ routineTrainingComplete: true });
-    expect((await training.routineWeights(f.person.id, f.routine.id, second.id)).find(row => row.retired)?.weights).toEqual(['0', '0', '0', '0']);
+    expect(await training.listMonth(f.person.id, '2026-10')).toEqual(weights);
 
     const next = await sala.duplicateRoutine(f.routine.id, '2026-11-01');
     expect(await active()).toMatchObject({ routineStatus: 'ACTIVE', routineTrainingComplete: false });
@@ -207,7 +216,7 @@ describe('Sala training history (isolated PostgreSQL)', () => {
     jest.spyOn(training as unknown as { today(): string }, 'today').mockReturnValue('2026-11-01');
     expect((await training.context(f.person.id)).routine?.id).toBe(next.id);
     expect(await active()).toMatchObject({ routineStatus: 'ACTIVE', routineChangeInDays: null, routineTrainingComplete: false });
-    expect((await training.routineWeights(f.person.id, f.routine.id, second.id)).find(row => row.retired)?.weights).toEqual(['0', '0', '0', '0']);
+    expect(await training.listMonth(f.person.id, '2026-10')).toEqual(weights);
   });
 
   it.each([false, true])('removes the current routine preserving history and a future assignment: %s', async withFuture => {
@@ -519,6 +528,126 @@ describe('Sala training history (isolated PostgreSQL)', () => {
     });
   }
 
+  type Weight = string | null;
+  const monthlyCases: { name: string; november: Weight[][]; december: Weight[][] }[] = [
+    { name: 'consecutive', november: [['20', '22', '24', null]], december: [['26', null, null, null]] },
+    { name: 'gaps and repeats', november: [[null, '50', '50', null]], december: [[null, null, null, '80']] },
+    { name: 'explicit zero', november: [['0', '50', '50', '50']], december: [['80', null, null, null]] },
+    { name: 'single entry', november: [['35', null, null, null]], december: [[null, null, null, null]] },
+    { name: 'more than four entries', november: [['10', '20', '30', '40']], december: [['50', '60', null, null]] },
+    {
+      name: 'different weeks per exercise',
+      november: [['20', '25', null, null], [null, '40', null, null], [null, null, '60', null]],
+      december: [['30', null, null, null], ['45', null, null, null], [null, null, null, null]],
+    },
+  ];
+  it.each(monthlyCases)('keeps November and December independent — $name', async ({ november, december }) => {
+    const f = await fixture('2026-11-01');
+    const exercises = f.routine.days[0]!.exercises;
+    const periods = [['2026-11', november], ['2026-12', december]] as const;
+    const readMonth = (month: string) => request(app.getHttpServer()).get('/api/portal/sala/training-records/month')
+      .query({ month }).set('Cookie', f.cookie).expect(200);
+
+    expect((await readMonth('2026-12')).body.data).toEqual([]);
+    for (const [month, weights] of periods) {
+      await saveMonth(f, {
+        ...monthly(f, month),
+        weeks: [1, 2, 3, 4].map(weekNumber => ({
+          weekNumber,
+          exercises: exercises.map((exercise, index) => ({
+            id: exercise.id, weightKg: weights[index]?.[weekNumber - 1] ?? null,
+          })),
+        })),
+      }).expect(200);
+    }
+    for (const [month, weights] of periods) {
+      const records = (await readMonth(month)).body.data as Awaited<ReturnType<typeof training.listMonth>>;
+      const expected = [1, 2, 3, 4].flatMap(weekNumber => {
+        const saved = exercises.map((_, index) => weights[index]?.[weekNumber - 1] ?? null);
+        return saved.every(weight => weight === null) ? [] : [[weekNumber, saved]];
+      });
+      expect(records.every(record => record.month === month && record.date === null && record.routineId === f.routine.id)).toBe(true);
+      expect(records.sort((a, b) => a.weekNumber! - b.weekNumber!)
+        .map(record => [record.weekNumber, record.exercises.map(entry => entry.weightKg)])).toEqual(expected);
+    }
+    expect(await prisma.salaRoutineWeight.count({ where: { routineId: f.routine.id } })).toBe(0);
+  });
+
+  it('keeps months independent and repeatedly updates the same record, preserving null, zero and snapshots', async () => {
+    const f = await fixture();
+    const ids: string[] = [];
+    for (const [month, weight] of [['2026-09', '50'], ['2026-10', '40'], ['2026-11', '45'], ['2026-12', '55']]) {
+      const body = monthly(f, month); body.weeks[0]!.exercises[0]!.weightKg = weight!;
+      const response = await saveMonth(f, body).expect(200); ids.push(response.body.data[0].id);
+      expect(response.body.data).toHaveLength(1);
+      expect(response.body.data[0]).toMatchObject({ date: null, month, weekNumber: 1 });
+    }
+    expect(new Set(ids).size).toBe(4);
+    const original = (await training.listMonth(f.person.id, '2026-10'))[0]!;
+    for (const weight of ['45', '47,5', '0']) {
+      const body = monthly(f); body.weeks[0]!.exercises[0]!.weightKg = weight;
+      const record = (await saveMonth(f, body).expect(200)).body.data[0];
+      expect(record.id).toBe(original.id); expect(record.createdAt).toBe(original.createdAt);
+      expect(record.exercises[0]).toMatchObject({ ...original.exercises[0], weightKg: weight.replace(',', '.') });
+    }
+    const empty = monthly(f); empty.weeks.forEach(w => w.exercises.forEach(e => { e.weightKg = null; }));
+    expect((await saveMonth(f, empty).expect(200)).body.data).toHaveLength(1);
+    expect(await prisma.routine.count({ where: { personId: f.person.id } })).toBe(1);
+    expect((await training.listMonth(f.person.id, '2026-11'))[0]!.exercises[0]!.weightKg).toBe('45');
+  });
+  it('saves and corrects four weeks while preserving historical weeks five and six in queries', async () => {
+    const f = await fixture();
+    const body = monthly(f);
+    body.weeks.forEach(week => { week.exercises[0]!.weightKg = String(week.weekNumber * 10); });
+    await saveMonth(f, body).expect(200);
+    const source = await prisma.salaTrainingRecord.findFirstOrThrow({ where: { personId: f.person.id, weekNumber: 1 }, include: { exercises: true } });
+    for (const weekNumber of [5, 6]) {
+      await prisma.salaTrainingRecord.create({ data: {
+        personId: source.personId, routineId: source.routineId, routineDayId: source.routineDayId,
+        month: source.month, date: null, weekNumber, dayName: source.dayName, dayPosition: source.dayPosition,
+        exercises: { create: source.exercises.map(entry => ({
+          routineExerciseId: entry.routineExerciseId, exerciseDefinitionId: entry.exerciseDefinitionId,
+          exerciseName: entry.exerciseName, position: entry.position, blockPosition: entry.blockPosition,
+          series: entry.series, repetitions: entry.repetitions, duration: entry.duration,
+          load: entry.load, rest: entry.rest, notes: entry.notes, weightKg: String(weekNumber * 10),
+        })) },
+      } });
+    }
+    const historical = (await training.listMonth(f.person.id, body.month)).filter(record => record.weekNumber! > 4);
+    expect(historical.map(record => record.weekNumber).sort()).toEqual([5, 6]);
+    body.weeks.forEach(week => { week.exercises[0]!.weightKg = String(week.weekNumber * 10 + 1); });
+    await saveMonth(f, body).expect(200);
+    const records = (await request(app.getHttpServer()).get('/api/portal/sala/training-records/month').query({ month: body.month }).set('Cookie', f.cookie).expect(200)).body.data;
+    expect(records).toHaveLength(6);
+    for (const week of body.weeks) expect(records).toEqual(expect.arrayContaining([expect.objectContaining({ weekNumber: week.weekNumber, exercises: expect.arrayContaining([expect.objectContaining({ routineExerciseId: week.exercises[0]!.id, weightKg: week.exercises[0]!.weightKg })]) })]));
+    expect(records.filter((record: { weekNumber: number }) => record.weekNumber > 4)).toEqual(historical);
+    for (const record of historical) expect(await training.detail(f.person.id, record.id)).toEqual(record);
+  });
+  it('saves multiple weeks atomically, rejects invalid entries, ownership, month and weeks, and prevents concurrent duplicates', async () => {
+    const f = await fixture(); const body = monthly(f);
+    body.weeks[3]!.exercises[1]!.weightKg = '60';
+    const results = await Promise.all([saveMonth(f, body), saveMonth(f, body)]);
+    expect(results.map(r => r.status)).toEqual([200, 200]);
+    expect(await prisma.salaTrainingRecord.count({ where: { personId: f.person.id } })).toBe(2);
+    const before = await training.listMonth(f.person.id, '2026-10');
+    for (const invalid of [
+      { ...body, month: '2026-13' }, { ...body, routineId: randomUUID() }, { ...body, routineDayId: randomUUID() },
+      { ...body, weeks: body.weeks.slice(0, 3) },
+      { ...body, weeks: [...body.weeks, { ...body.weeks[0]!, weekNumber: 5 }] },
+      { ...body, weeks: body.weeks.map((w, i) => i === 3 ? { ...w, weekNumber: 1.5 } : w) },
+      { ...body, weeks: body.weeks.map((w, i) => i === 3 ? { ...w, weekNumber: 0 } : w) },
+      { ...body, weeks: body.weeks.map((w, i) => i === 3 ? { ...w, weekNumber: 5 } : w) },
+      { ...body, weeks: body.weeks.map((w, i) => i === 3 ? { ...w, weekNumber: 1 } : w) },
+      { ...body, weeks: body.weeks.map((w, i) => i === 3 ? { ...w, exercises: w.exercises.map((e, j) => j === 0 ? { ...e, id: randomUUID() } : e) } : w) },
+    ]) await saveMonth(f, invalid).expect(400);
+    expect(await training.listMonth(f.person.id, '2026-10')).toEqual(before);
+    await request(app.getHttpServer()).put('/api/portal/sala/training-records/monthly').set('Cookie', f.cookie).send(body).expect(403);
+    const other = await fixture(); await saveMonth(other, body).expect(400);
+    // An invalid final week causes rollback even when the first week changed.
+    const bad = monthly(f); bad.weeks[0]!.exercises[0]!.weightKg = '99'; bad.weeks[3]!.exercises[0]!.id = randomUUID();
+    await expect(training.saveMonthlyWeights(f.person.id, bad)).rejects.toThrow();
+    expect(await training.listMonth(f.person.id, '2026-10')).toEqual(before);
+  });
   it('maps November weeks 1–3 and December week 1 to one chronological sequence for the whole routine', async () => {
     const f = await fixture('2026-11-17');
     const day = f.routine.days[0]!;
@@ -579,8 +708,11 @@ describe('Sala training history (isolated PostgreSQL)', () => {
     await prisma.$executeRawUnsafe(routineWeightBackfill);
     expect(await persisted()).toEqual(edited);
     expect((await getWeights(day.id))[0].weights).toEqual(['20', null, '24', '28']);
-    expect((await saveMonth(f, december).expect(409)).body.code).toBe('TRAINING_RELOAD_REQUIRED');
     expect(await originalRecords(f.person.id)).toEqual(before);
+    december.weeks[0]!.exercises[0]!.weightKg = '29';
+    const monthlyEdit = (await saveMonth(f, december).expect(200)).body.data;
+    expect(monthlyEdit[0]).toMatchObject({ month: '2026-12', weekNumber: 1, exercises: [expect.objectContaining({ weightKg: '29' }), expect.anything(), expect.anything()] });
+    expect(await persisted()).toEqual(edited);
   });
 
   it.each([1, 2])('restores %i partial November weeks and appends a December weight without touching history', async usedWeeks => {
@@ -689,16 +821,14 @@ describe('Sala training history (isolated PostgreSQL)', () => {
   });
   it('resolves scheduled assignments, rejects backwards assignments, preserves zero-period versions and allows retrospective first months', async () => {
     const f = await fixture();
-    await seedHistory(f.person.id, monthly(f, '2026-09'));
+    await saveMonth(f, monthly(f, '2026-09')).expect(200);
     const future = await sala.replaceRoutine({ personId: f.person.id, salaParticipationId: f.participation.id, effectiveFrom: '2026-12-01', days: [{ exercises: [{ exerciseDefinitionId: f.a.id }] }] });
     expect((await training.context(f.person.id)).routine?.id).toBe(f.routine.id);
     expect((await sala.listRoutines(f.person.id)).find(r => r.id === future.id)?.status).toBe('SCHEDULED');
     await expect(sala.replaceRoutine({ personId: f.person.id, salaParticipationId: f.participation.id, effectiveFrom: '2026-11-30', days: [] })).rejects.toMatchObject({ response: { code: 'SALA_ROUTINE_DATE_ORDER', message: 'Primero editá o eliminá la próxima programación: la nueva rutina no puede comenzar antes de la última asignada.' } });
     const replacement = await sala.duplicateRoutine(future.id, '2026-12-01');
     const saved = { ...monthly(f, '2026-12'), routineId: future.id, routineDayId: future.days[0]!.id, weeks: monthly(f).weeks.map(w => ({ ...w, exercises: future.days[0]!.exercises.map(e => ({ id: e.id, weightKg: '20' })) })) };
-    await request(app.getHttpServer()).put(portalWeightPath(saved.routineId, saved.routineDayId))
-      .set('Cookie', f.cookie).set('x-csrf-token', f.csrf)
-      .send({ changes: [{ ...saved.weeks[0]!.exercises[0], weekNumber: 1, previousWeightKg: null }] }).expect(409);
+    await saveMonth(f, saved).expect(400);
     jest.spyOn(training as unknown as { today(): string }, 'today').mockReturnValue('2026-12-01');
     expect((await training.context(f.person.id)).routine?.id).toBe(replacement.id);
     jest.spyOn(training as unknown as { today(): string }, 'today').mockReturnValue('2026-10-26');
@@ -706,7 +836,7 @@ describe('Sala training history (isolated PostgreSQL)', () => {
   });
   it('keeps legacy records separate, correctable and unchanged after monthly saves', async () => {
     const f = await fixture(); const legacy = (await create(f).expect(201)).body.data;
-    await seedHistory(f.person.id, monthly(f));
+    await saveMonth(f).expect(200);
     const records = await training.listMonth(f.person.id, '2026-10'); expect(records).toHaveLength(2);
     expect(records.find(r => r.id === legacy.id)).toEqual(legacy);
     const corrected = await training.correct(f.person.id, legacy.id, { exercises: legacy.exercises.map((e: { id: string }) => ({ id: e.id, weightKg: '0' })) });
@@ -716,8 +846,9 @@ describe('Sala training history (isolated PostgreSQL)', () => {
   });
   it('keeps no-op saves unchanged and uses monthly weights as previous references without leaking future months', async () => {
     const f = await fixture(); const body = monthly(f);
-    await seedHistory(f.person.id, body);
-    const future = monthly(f, '2026-11'); future.weeks[0]!.exercises[0]!.weightKg = '99'; await seedHistory(f.person.id, future);
+    const saved = (await saveMonth(f, body).expect(200)).body.data;
+    expect((await saveMonth(f, body).expect(200)).body.data).toEqual(saved);
+    const future = monthly(f, '2026-11'); future.weeks[0]!.exercises[0]!.weightKg = '99'; await saveMonth(f, future).expect(200);
     expect((await training.context(f.person.id, '2026-10-26')).routine?.days[0]?.exercises[0]?.lastWeightKg).toBe('32.5');
     expect((await training.context(f.person.id, '2026-11-01')).routine?.days[0]?.exercises[0]?.lastWeightKg).toBe('99');
   });
@@ -725,21 +856,19 @@ describe('Sala training history (isolated PostgreSQL)', () => {
     const f = await fixture();
     const next = await sala.replaceRoutine({ personId: f.person.id, salaParticipationId: f.participation.id, effectiveFrom: '2026-11-15', days: [{ name: 'Segunda', exercises: [{ exerciseDefinitionId: f.a.id }] }] });
     const firstBody = monthly(f, '2026-11'); firstBody.weeks[3]!.exercises[0]!.weightKg = '25';
-    await seedHistory(f.person.id, firstBody);
+    await saveMonth(f, firstBody).expect(200);
     const nextBody = { routineId: next.id, routineDayId: next.days[0]!.id, month: '2026-11', weeks: Array.from({ length: 4 }, (_, i) => ({ weekNumber: i + 1, exercises: next.days[0]!.exercises.map(e => ({ id: e.id, weightKg: i === 3 ? '35' : null })) })) };
-    await seedHistory(f.person.id, nextBody);
-    await prisma.$executeRawUnsafe(routineWeightBackfill);
-    expect((await training.routineWeights(f.person.id, f.routine.id, firstBody.routineDayId))[0]?.weights).toEqual(['32.5', '25', null, null]);
-    expect((await training.routineWeights(f.person.id, next.id, nextBody.routineDayId))[0]?.weights).toEqual(['35', null, null, null]);
+    await saveMonth(f, nextBody).expect(200);
     const records = await training.listMonth(f.person.id, '2026-11');
     expect(records.filter(r => r.weekNumber === 4).map(r => [r.routineId, r.exercises[0]?.weightKg])).toEqual(expect.arrayContaining([[f.routine.id, '25'], [next.id, '35']]));
-    expect(await training.listMonth(f.person.id, '2026-12')).toHaveLength(0);
+    await saveMonth(f, monthly(f, '2026-12')).expect(400);
     const context = (await request(app.getHttpServer()).get('/api/portal/sala').set('Cookie', f.cookie).expect(200)).body.data;
     expect(context.routine).toMatchObject({ id: f.routine.id, status: 'ACTIVE' });
   });
   it('preserves and corrects monthly records of a same-day superseded routine without admitting new monthly writes', async () => {
     const f = await fixture(); const saved = (await seedHistory(f.person.id, monthly(f)))[0]!;
     const latest = await sala.duplicateRoutine(f.routine.id, '2026-10-19');
+    await saveMonth(f).expect(400);
     await saveWeights(f, [{ id: f.routine.days[0]!.exercises[0]!.id, weightKg: '45', previousWeightKg: null, weekNumber: 1 }]).expect(409);
     expect(await training.detail(f.person.id, saved.id)).toEqual(saved);
     expect((await training.context(f.person.id)).routine?.id).toBe(latest.id);
@@ -755,6 +884,20 @@ describe('Sala training history (isolated PostgreSQL)', () => {
     expect((await sala.retireExerciseDefinition(f.a.id, true)).affectedActiveRoutines).toBe(2);
     expect(await training.detail(f.person.id, saved.id)).toEqual(saved);
     expect(await prisma.routineExercise.count({ where: { routineDay: { routineId: future.id } } })).toBe(0);
+  });
+  it('rolls back every weekly write when persistence fails on the final week', async () => {
+    const f = await fixture(); const body = monthly(f); body.weeks[3]!.exercises[0]!.weightKg = '99';
+    const name = `training_rollback_${randomUUID().replaceAll('-', '')}`;
+    await prisma.$executeRawUnsafe(`CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.person_id = '${f.person.id}'::uuid AND NEW.week_number = 4 THEN RAISE EXCEPTION 'synthetic final week failure'; END IF; RETURN NEW; END $$`);
+    await prisma.$executeRawUnsafe(`CREATE TRIGGER ${name} BEFORE INSERT ON sala_training_records FOR EACH ROW EXECUTE FUNCTION ${name}()`);
+    try {
+      await expect(training.saveMonthlyWeights(f.person.id, body)).rejects.toThrow();
+      expect(await prisma.salaTrainingRecord.count({ where: { personId: f.person.id } })).toBe(0);
+      expect(await prisma.salaTrainingRecordExercise.count({ where: { record: { personId: f.person.id } } })).toBe(0);
+    } finally {
+      await prisma.$executeRawUnsafe(`DROP TRIGGER ${name} ON sala_training_records`);
+      await prisma.$executeRawUnsafe(`DROP FUNCTION ${name}()`);
+    }
   });
   it('rolls back every weekly write when persistence fails on the final week', async () => {
     const f = await fixture();

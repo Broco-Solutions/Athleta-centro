@@ -1,10 +1,10 @@
 import { TrainingRecordService } from '../sala/training-record.service';
 import { routineForDate } from '../sala/routine-periods';
-import type { SaveRoutineWeightsDto, CreateTrainingRecordDto, CorrectTrainingRecordDto, TrainingRecordQueryDto } from '../sala/training-record.dto';
+import type { SaveMonthlyTrainingWeightsDto, SaveRoutineWeightsDto, CreateTrainingRecordDto, CorrectTrainingRecordDto, TrainingRecordQueryDto } from '../sala/training-record.dto';
 import { HealthDeclarationService } from '../sala/health-declaration/health-declaration.service';
 import type { SubmitHealthDeclarationDto } from '../sala/health-declaration/health-declaration.dto';
 import { PORTAL_SESSION_TTL_MS } from './portal-session';
-import { Injectable, UnauthorizedException, BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
+import { Injectable, UnauthorizedException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import * as argon2 from 'argon2';
 import { randomBytes, createHash } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
@@ -80,10 +80,7 @@ export class PortalService {
     const { person } = await this.ready(token);
     return this.training.saveRoutineWeights(person.id, routineId, dayId, input);
   }
-  async trainingMonthlySave(token: string | undefined): Promise<never> {
-    await this.ready(token);
-    throw new ConflictException({ code: 'TRAINING_RELOAD_REQUIRED', message: 'Actualizá el Portal para guardar los pesos de tu rutina. Tu historial mensual sigue disponible.' });
-  }
+  async trainingMonthlySave(token: string | undefined, input: SaveMonthlyTrainingWeightsDto) { const { person } = await this.ready(token); return this.training.saveMonthlyWeights(person.id, input); }
   async trainingCorrect(token: string | undefined, id: string, input: CorrectTrainingRecordDto) { const { person } = await this.ready(token); return this.training.correct(person.id, id, input); }
   private async salaMembership(personId: string) {
     const inPerson = await this.prisma.salaParticipation.findFirst({

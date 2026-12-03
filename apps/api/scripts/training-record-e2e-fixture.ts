@@ -1,8 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import * as argon2 from 'argon2';
-import { routineWeightBackfill } from './routine-weights-migration';
-import { seedMonthlyTrainingWeights } from './training-record-legacy-fixture';
 import { assertIsolatedTestDatabase } from './test-database-safety';
 assertIsolatedTestDatabase();
 const prisma = new PrismaClient();
@@ -47,39 +45,12 @@ async function main(): Promise<void> {
   const validUntil = new Date(signed); validUntil.setUTCFullYear(validUntil.getUTCFullYear() + 1);
   await prisma.paperHealthDeclaration.create({ data: { personId: person.id, signedOn: signed, validUntil, registeredBy: professor.id } });
   const grouped = process.argv[2] === 'grouped';
-  const routine = await prisma.routine.create({ data: { effectiveFrom: new Date(`${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())}T00:00:00Z`), personId: person.id, salaParticipationId: person.salaParticipations[0]!.id, status: 'ACTIVE', version: 1, createdAt: new Date(), days: { create: [{ position: 1, name: 'Fuerza', exercises: { create: [{ position: 1, exerciseDefinitionId: exercise.id, series: '3', repetitions: '10', load: grouped ? '30' : '30 kg', ...(grouped ? { blockPosition: 1 } : {}) }, { position: 2, exerciseDefinitionId: exercise.id, duration: grouped ? '30' : '30 s', load: grouped ? null : 'Banda roja', ...(grouped ? { blockPosition: 1, series: '3' } : {}) }] } }, { position: 2, name: 'Movilidad', exercises: { create: [{ position: 1, exerciseDefinitionId: exercise.id, series: '2', repetitions: '8' }] } }] } }, include: { days: { orderBy: { position: 'asc' }, include: { exercises: { orderBy: { position: 'asc' } } } } } });
-  const variant = process.argv[2];
-  if (variant === 'rollover' || variant === 'partial-one' || variant === 'partial-two') {
-    const assigned = new Date('2026-11-17T00:00:00Z');
-    await prisma.routine.update({ where: { id: routine.id }, data: { effectiveFrom: assigned, createdAt: assigned } });
-    const day = routine.days[0]!;
-    const november = variant === 'rollover' ? ['20', '22', '24', null]
-      : ['35', null, variant === 'partial-two' ? '36' : null, null];
-    const december = [variant === 'rollover' ? '26' : null, null, null, null];
-    for (const [month, weights] of [['2026-11', november], ['2026-12', december]] as const) {
-      await seedMonthlyTrainingWeights(prisma, person.id, {
-        routineId: routine.id, routineDayId: day.id, month,
-        weeks: weights.map((weightKg, index) => ({
-          weekNumber: index + 1, exercises: [{ id: day.exercises[0]!.id, weightKg }],
-        })),
-      }, { includeEmptyWeeks: true });
-    }
-    await prisma.$executeRawUnsafe(routineWeightBackfill);
-  }
+  await prisma.routine.create({ data: { effectiveFrom: new Date(`${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())}T00:00:00Z`), personId: person.id, salaParticipationId: person.salaParticipations[0]!.id, status: 'ACTIVE', version: 1, createdAt: new Date(), days: { create: [{ position: 1, name: 'Fuerza', exercises: { create: [{ position: 1, exerciseDefinitionId: exercise.id, series: '3', repetitions: '10', load: grouped ? '30' : '30 kg', ...(grouped ? { blockPosition: 1 } : {}) }, { position: 2, exerciseDefinitionId: exercise.id, duration: grouped ? '30' : '30 s', load: grouped ? null : 'Banda roja', ...(grouped ? { blockPosition: 1, series: '3' } : {}) }] } }, { position: 2, name: 'Movilidad', exercises: { create: [{ position: 1, exerciseDefinitionId: exercise.id, series: '2', repetitions: '8' }] } }] } } });
   if (process.argv[2] === 'history') {
     await prisma.routine.updateMany({ where: { personId: person.id }, data: { status: 'HISTORICAL', effectiveFrom: new Date('2026-10-01T00:00:00Z'), createdAt: new Date('2026-10-01T12:00:00Z') } });
     for (const [version, createdOn] of [[2, '2026-11-15'], [3, '2026-12-01']] as const) {
-      const versionRoutine = await prisma.routine.create({ data: { effectiveFrom: new Date(`${createdOn}T00:00:00Z`), personId: person.id, salaParticipationId: person.salaParticipations[0]!.id, version, status: version === 3 ? 'ACTIVE' : 'HISTORICAL', createdAt: new Date(`${createdOn}T12:00:00Z`), days: { create: { position: 1, name: `Versión ${version}`, exercises: { create: { position: 1, exerciseDefinitionId: exercise.id, series: String(version), repetitions: '12', notes: `Prescripción ${version}` } } } } }, include: { days: { orderBy: { position: 'asc' }, include: { exercises: { orderBy: { position: 'asc' } } } } } });
-      if (version === 2) await seedMonthlyTrainingWeights(prisma, person.id, {
-        routineId: versionRoutine.id, routineDayId: versionRoutine.days[0]!.id, month: '2026-11',
-        weeks: [{ weekNumber: 4, exercises: [{ id: versionRoutine.days[0]!.exercises[0]!.id, weightKg: '35' }] }],
-      });
+      await prisma.routine.create({ data: { effectiveFrom: new Date(`${createdOn}T00:00:00Z`), personId: person.id, salaParticipationId: person.salaParticipations[0]!.id, version, status: version === 3 ? 'ACTIVE' : 'HISTORICAL', createdAt: new Date(`${createdOn}T12:00:00Z`), days: { create: { position: 1, name: `Versión ${version}`, exercises: { create: { position: 1, exerciseDefinitionId: exercise.id, series: String(version), repetitions: '12', notes: `Prescripción ${version}` } } } } } });
     }
-    await seedMonthlyTrainingWeights(prisma, person.id, {
-      routineId: routine.id, routineDayId: routine.days[0]!.id, month: '2026-11',
-      weeks: [{ weekNumber: 4, exercises: [{ id: routine.days[0]!.exercises[0]!.id, weightKg: '25' }] }],
-    });
-    await prisma.$executeRawUnsafe(routineWeightBackfill);
   }
   process.stdout.write(JSON.stringify({ personId: person.id, professorId: professor.id, planId: plan.id, exerciseId: exercise.id, exerciseName: exercise.name, dni, email }));
 }

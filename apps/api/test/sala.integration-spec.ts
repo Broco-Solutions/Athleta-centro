@@ -2207,10 +2207,11 @@ describe('Sala configuration API', () => {
         include: { days: { include: { exercises: true } } },
       });
       const day = routine.days[0]!;
-      const records = () => prisma.salaRoutineWeight.findMany({ where: { routineId: routine.id }, orderBy: { weekNumber: 'asc' } });
+      const records = () => prisma.salaTrainingRecord.findMany({ where: { routineId: routine.id }, orderBy: { weekNumber: 'asc' }, include: { exercises: true } });
       try {
-        await app.get(TrainingRecordService).saveRoutineWeights(other.person.id, routine.id, day.id, {
-          changes: [1, 2, 3, 4].map(weekNumber => ({ weekNumber, id: day.exercises[0]!.id, previousWeightKg: null, weightKg: '20' })),
+        await app.get(TrainingRecordService).saveMonthlyWeights(other.person.id, {
+          routineId: routine.id, routineDayId: day.id, month: '2026-10',
+          weeks: [1, 2, 3, 4].map(weekNumber => ({ weekNumber, exercises: [{ id: day.exercises[0]!.id, weightKg: '20' }] })),
         });
         const list = async (cookie: string): Promise<SalaStudentListItemDto[]> =>
           (await request(app.getHttpServer()).get('/api/sala/students').set('Cookie', cookie).expect(200)).body.data;
@@ -2226,7 +2227,7 @@ describe('Sala configuration API', () => {
         expect(await records()).toEqual(storedRecords);
         expect(await prisma.routine.findMany({ orderBy: { id: 'asc' } })).toEqual(storedRoutines);
       } finally {
-        await prisma.salaRoutineWeight.deleteMany({ where: { routineId: routine.id } });
+        await prisma.salaTrainingRecord.deleteMany({ where: { routineId: routine.id } });
       }
     });
   });

@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@athleta/ui';
 import type { UpdateActiveRoutineExercisesDto, UpdateScheduledRoutineDto, ReplaceRoutineDto } from '@athleta/api-client';
 import { ActiveRoutineExercisesEditor, activeRoutineDraft, activeDraftToInput, type ActiveDayDraft, RoutineDaysEditor, RoutineContentSummary, copyRoutineDays, routineDaysToDraft, draftToRoutineDays, newDay, errorMessage, type EditingDay, type RoutineDay, type ExerciseDefinition, type MovementPattern, type RoutineTemplate } from './routine-editor';
-import { MonthlyRoutineHistory, RoutineDayWeightHistory, TrainingRecordHistory } from './training-record-history';
+import { MonthlyRoutineHistory, TrainingRecordHistory } from './training-record-history';
 import type { TrainingHistoryApi } from './training-record-api';
 export type { ExerciseDefinition, RoutineDay, RoutineExercise, RoutineTemplate } from './routine-editor';
 
@@ -156,14 +156,6 @@ function RoutineSummary({ actions, printPerson, printParticipations, personName,
     <details className="mt-3"><summary className="min-h-11 cursor-pointer content-center text-sm font-medium">Ver ejercicios</summary><RoutineContentSummary days={routine.days} definitions={definitions}/></details>
     <Button variant="secondary" aria-expanded={showWeights} onClick={() => setShowWeights(!showWeights)}>Ver pesos</Button>
     {actions}
-    {showWeights ? <>
-      {training.routineWeights ? <section aria-label={`Pesos actuales de la rutina ${routine.version}`} className="mt-4 min-w-0 space-y-3">
-        <h5 className="font-semibold">Pesos actuales de la rutina</h5>
-        {routine.days.map(day => day.id ? <RoutineDayWeightHistory key={day.id} routineId={routine.id}
-          day={{ id: day.id, name: day.name ?? null, position: day.position }}
-          api={training.routineWeights!} queryKey={['sala-routine-weights', routine.personId, routine.id, day.id]}/> : null)}
-      </section> : null}
-      <MonthlyRoutineHistory routine={routine} api={training}/>
-    </> : null}
+    {showWeights ? <MonthlyRoutineHistory routine={routine} api={training}/> : null}
   </article>;
 }

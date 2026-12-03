@@ -1,7 +1,7 @@
 import { RoutineDayWeightsEnvelopeDto, SaveRoutineWeightsDto, SaveMonthlyTrainingWeightsDto, TrainingMonthQueryDto, TrainingRecordMonthEnvelopeDto, CreateTrainingRecordDto, CorrectTrainingRecordDto, TrainingRecordQueryDto, TrainingContextQueryDto, TrainingContextEnvelopeDto, TrainingRecordEnvelopeDto, TrainingRecordListEnvelopeDto } from '../sala/training-record.dto';
 import { SubmitHealthDeclarationDto, HealthDeclarationStatusEnvelopeDto, HealthDeclarationListEnvelopeDto, HealthDeclarationDetailEnvelopeDto, HealthDocumentEnvelopeDto } from '../sala/health-declaration/health-declaration.dto';
 import { Body, Controller, Get, HttpCode, Param, Post, Put, Req, Res, Query, ParseUUIDPipe } from '@nestjs/common';
-import { ApiQuery, ApiOperation, ApiOkResponse, ApiParam, ApiBody, ApiConflictResponse, ApiCreatedResponse, getSchemaPath, ApiTags } from '@nestjs/swagger';
+import { ApiQuery, ApiOperation, ApiOkResponse, ApiParam, ApiBody, ApiCreatedResponse, getSchemaPath, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { PORTAL_SESSION_TTL_MS } from './portal-session';
 import { PortalService } from './portal.service';
@@ -59,17 +59,8 @@ export class PortalController {
     return { data: await this.portal.saveRoutineWeights(this.cookie(req), routineId, dayId, body) };
   }
 
-  @Put('sala/training-records/monthly')
-  @ApiOperation({ operationId: 'savePortalMonthlyTrainingWeights', deprecated: true })
-  @ApiBody({ type: SaveMonthlyTrainingWeightsDto })
-  @ApiOkResponse({ type: TrainingRecordMonthEnvelopeDto })
-  @ApiConflictResponse({ description: 'A previous version of the Portal must reload before saving routine weights.' })
-  async trainingMonthlySave(@Req() req: Request, @Body() body: SaveMonthlyTrainingWeightsDto) {
-    // Keep validating the deprecated request shape while directing stale clients to reload.
-    void body;
-    await this.portal.assertCsrf(this.cookie(req), req.header('x-csrf-token'));
-    return this.portal.trainingMonthlySave(this.cookie(req));
-  }
+  @Put('sala/training-records/monthly') @ApiOperation({ operationId: 'savePortalMonthlyTrainingWeights' }) @ApiBody({ type: SaveMonthlyTrainingWeightsDto }) @ApiOkResponse({ type: TrainingRecordMonthEnvelopeDto })
+  async trainingMonthlySave(@Req() req: Request, @Body() body: SaveMonthlyTrainingWeightsDto) { await this.portal.assertCsrf(this.cookie(req), req.header('x-csrf-token')); return { data: await this.portal.trainingMonthlySave(this.cookie(req), body) }; }
   @Post('sala/training-records') @ApiOperation({ operationId: 'createPortalTrainingRecord' }) @ApiBody({ type: CreateTrainingRecordDto }) @ApiCreatedResponse({ type: TrainingRecordEnvelopeDto })
   async trainingCreate(@Req() req: Request, @Body() body: CreateTrainingRecordDto) { await this.portal.assertCsrf(this.cookie(req), req.header('x-csrf-token')); return { data: await this.portal.trainingCreate(this.cookie(req), body) }; }
   @Post('sala/training-records/:id/correct') @HttpCode(200) @ApiOperation({ operationId: 'correctPortalTrainingRecord' }) @ApiParam({ name: 'id', type: String, format: 'uuid' }) @ApiBody({ type: CorrectTrainingRecordDto }) @ApiOkResponse({ type: TrainingRecordEnvelopeDto })

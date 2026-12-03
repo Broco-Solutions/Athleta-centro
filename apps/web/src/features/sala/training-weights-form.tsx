@@ -1,12 +1,12 @@
 'use client';
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { groupRoutineBlocks, isGroupedDay, routineBlockTitle, formatRoutineRepetitions, formatRoutineDuration, formatRoutineLoad } from './routine-blocks';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { Button } from '@athleta/ui';
-import type { RoutineExerciseWeightsDto, RoutineWeightChangeDto, TrainingExerciseSnapshotDto, TrainingContextExerciseDto, TrainingRecordExerciseDto, TrainingWeightDto } from '@athleta/api-client';
+import type { TrainingExerciseSnapshotDto, TrainingContextExerciseDto, TrainingRecordExerciseDto, TrainingWeightDto } from '@athleta/api-client';
 import { trainingWeight } from './training-record-api';
 
 const weightSchema = (correction: boolean) => z.object({ weights: z.array(z.string().trim().refine(value => value === '' || /^\d{1,35}(?:[.,]\d{1,30})?$/.test(value), 'Ingresá un peso válido, sin valores negativos.')) }).refine(value => correction || value.weights.some(weight => weight !== ''), { message: 'Informá al menos un peso para guardar el entrenamiento.', path: ['weights'] });
@@ -64,33 +64,19 @@ export function TrainingWeightsForm({ exercises, onSave, pending, correction = f
   </form>;
 }
 
-const routineWeightSchema = z.object({ weights: z.array(z.array(z.string().trim().refine(value => value === '' || /^\d{1,35}(?:[.,]\d{1,30})?$/.test(value), 'Ingresá un peso válido, sin valores negativos.')).length(4)) });
-type RoutineWeights = z.infer<typeof routineWeightSchema>;
-function routineFormValues(exercises: TrainingExerciseSnapshotDto[], rows: RoutineExerciseWeightsDto[]): RoutineWeights {
-  const byId = new Map(rows.filter(row => !row.retired).map(row => [row.id, row.weights]));
-  return { weights: exercises.map(({ id }) => Array.from({ length: 4 }, (_, week) => byId.get(id)?.[week]?.replace('.', ',') ?? '')) };
-}
-
-export function RoutineTrainingWeightsForm({ exercises, rows, onSave, pending, editable, saved, onDirtyChange, children }: {
+const monthlyWeightSchema = z.object({ weights: z.array(z.array(z.string().trim().refine(value => value === '' || /^\d{1,35}(?:[.,]\d{1,30})?$/.test(value), 'Ingresá un peso válido, sin valores negativos.')).length(4)) });
+type MonthlyWeights = z.infer<typeof monthlyWeightSchema>;
+export function MonthlyTrainingWeightsForm({ exercises, slots, onSave, pending, onDirtyChange, children }: {
   exercises: TrainingExerciseSnapshotDto[];
-  rows: RoutineExerciseWeightsDto[];
-  onSave: (changes: RoutineWeightChangeDto[]) => Promise<RoutineExerciseWeightsDto[]>;
-  pending: boolean; editable: boolean; saved: boolean; onDirtyChange: (dirty: boolean) => void; children?: React.ReactNode;
+  slots: (import('@athleta/api-client').TrainingRecordDetailDto | null)[];
+  onSave: (weeks: import('@athleta/api-client').MonthlyTrainingWeekDto[]) => Promise<void>;
+  pending: boolean; onDirtyChange: (dirty: boolean) => void; children?: React.ReactNode;
 }): React.JSX.Element {
   const prefix = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const [open, setOpen] = useState<string[]>([]);
   const [keyboardInset, setKeyboardInset] = useState(0);
-  const incoming = useMemo(() => routineFormValues(exercises, rows), [exercises, rows]);
-  const baseline = useRef(incoming);
-  const { register, handleSubmit, reset, formState: { errors, isDirty, isSubmitting } } = useForm<RoutineWeights>({
-    resolver: zodResolver(routineWeightSchema), shouldFocusError: false, defaultValues: incoming,
-  });
-  useEffect(() => {
-    if (isDirty || isSubmitting || baseline.current === incoming) return;
-    baseline.current = incoming;
-    reset(incoming);
-  }, [incoming, isDirty, isSubmitting, reset]);
+  const { register, handleSubmit, reset, formState: { errors, isDirty, isSubmitting } } = useForm<MonthlyWeights>({ resolver: zodResolver(monthlyWeightSchema), shouldFocusError: false, defaultValues: { weights: exercises.map(exercise => Array.from({ length: 4 }, (_, i) => slots[i]?.exercises.find(e => e.routineExerciseId === exercise.id)?.weightKg?.replace('.', ',') ?? '')) } });
   useEffect(() => { onDirtyChange(isDirty); }, [isDirty, onDirtyChange]);
   useEffect(() => {
     const resize = () => { const viewport = window.visualViewport; setKeyboardInset(viewport ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0);
@@ -104,21 +90,10 @@ export function RoutineTrainingWeightsForm({ exercises, rows, onSave, pending, e
   const busy = pending || isSubmitting;
   const blocks = isGroupedDay(exercises) ? groupRoutineBlocks(exercises) : [];
   return <form ref={formRef} noValidate className="min-w-0 space-y-4" onSubmit={handleSubmit(async values => {
-    if (!editable) return;
-    const normalize = (weight: string) => weight === '' ? null : weight.replace(',', '.');
-    const changes = exercises.flatMap((exercise, index) => values.weights[index]!.flatMap((value, week) => {
-      const previous = baseline.current.weights[index]![week]!;
-      return normalize(value) === normalize(previous) ? [] : [{
-        id: exercise.id, weekNumber: week + 1, weightKg: normalize(value), previousWeightKg: normalize(previous),
-      }];
-    }));
-    try {
-      const confirmed = changes.length ? routineFormValues(exercises, await onSave(changes)) : baseline.current;
-      baseline.current = confirmed;
-      reset(confirmed);
-    } catch { /* Keep the draft available for another attempt. */ }
+    const weeks = Array.from({ length: 4 }, (_, i) => ({ weekNumber: i + 1, exercises: exercises.map((exercise, index) => ({ id: exercise.id, weightKg: values.weights[index]![i] === '' ? null : values.weights[index]![i]!.replace(',', '.') })) }));
+    try { await onSave(weeks); reset(values); onDirtyChange(false); } catch { /* Keep draft and open exercises; parent renders the request error. */ }
   }, invalid => setOpen(current => [...new Set([...current, ...exercises.filter((_, index) => invalid.weights?.[index]).map(e => e.id)])]))}>
-    <fieldset disabled={busy} className="min-w-0 space-y-3"><legend className="sr-only">Pesos por semana del día</legend>{exercises.map((exercise, index) => {
+    <fieldset disabled={busy} className="min-w-0 space-y-3"><legend className="sr-only">Pesos del día por mes y semana</legend>{exercises.map((exercise, index) => {
       const expanded = open.includes(exercise.id);
       const panel = `${prefix}-${index}`;
       const block = blocks.find(b => b.exercises.includes(exercise));
@@ -128,13 +103,12 @@ export function RoutineTrainingWeightsForm({ exercises, rows, onSave, pending, e
         </button></h3>
         <div id={panel} hidden={!expanded} className="space-y-3 px-4 pb-4">{exercise.notes ? <p className="text-sm">{exercise.notes}</p> : null}<h4 className="text-sm font-medium">Registro de pesos</h4>{Array.from({ length: 4 }, (_, week) => {
           const id = `${panel}-week-${week}`; const error = errors.weights?.[index]?.[week];
-          return <div key={week} className="border-t pt-3"><div className="flex min-w-0 items-center justify-between gap-3"><label htmlFor={id} className="shrink-0 text-sm">Semana {week + 1}<span className="sr-only"> — {exercise.exerciseName}, ejercicio {index + 1}</span></label><div className="flex min-w-0 items-center gap-2"><input {...register(`weights.${index}.${week}`)} id={id} readOnly={!editable} onFocus={event => event.currentTarget.scrollIntoView?.({ block: 'center', behavior: 'instant' })} type="text" inputMode="decimal" autoComplete="off" aria-invalid={Boolean(error)} aria-describedby={error ? `${id}-error` : undefined} className="min-h-11 w-28 scroll-mb-44 min-w-0 rounded-md border bg-white px-3 text-right text-base tabular-nums focus:outline-none focus:ring-2 focus:ring-ring sm:w-36"/><span className="text-sm text-muted-foreground">kg</span></div></div>{error ? <p id={`${id}-error`} role="alert" className="mt-1 text-sm text-red-700">{error.message}</p> : null}</div>;
+          return <div key={week} className="border-t pt-3"><div className="flex min-w-0 items-center justify-between gap-3"><label htmlFor={id} className="shrink-0 text-sm">Semana {week + 1}<span className="sr-only"> — {exercise.exerciseName}, ejercicio {index + 1}</span></label><div className="flex min-w-0 items-center gap-2"><input {...register(`weights.${index}.${week}`)} id={id} onFocus={event => event.currentTarget.scrollIntoView?.({ block: 'center', behavior: 'instant' })} type="text" inputMode="decimal" autoComplete="off" aria-invalid={Boolean(error)} aria-describedby={error ? `${id}-error` : undefined} className="min-h-11 w-28 scroll-mb-44 min-w-0 rounded-md border bg-white px-3 text-right text-base tabular-nums focus:outline-none focus:ring-2 focus:ring-ring sm:w-36"/><span className="text-sm text-muted-foreground">kg</span></div></div>{error ? <p id={`${id}-error`} role="alert" className="mt-1 text-sm text-red-700">{error.message}</p> : null}</div>;
         })}</div>
       </article></React.Fragment>;
     })}</fieldset>
-    {saved && !isDirty ? <p role="status">Pesos guardados correctamente.</p> : null}
     {children}
-    {editable ? <div className="hidden sm:block"><Button type="submit" disabled={busy || !isDirty || !exercises.length}>{busy ? 'Guardando…' : 'Guardar pesos'}</Button></div> : null}
-    {editable && isDirty ? <div className="fixed inset-x-0 z-30 mx-auto max-w-3xl border-t bg-white p-3 sm:hidden" style={{ bottom: keyboardInset > 0 ? `${keyboardInset}px` : 'calc(5rem + env(safe-area-inset-bottom))' }}><Button type="submit" className="min-h-11 w-full" disabled={busy}>{busy ? 'Guardando…' : 'Guardar pesos'}</Button></div> : null}
+    <div className="hidden sm:block"><Button type="submit" disabled={busy || !isDirty || !exercises.length}>{busy ? 'Guardando…' : 'Guardar pesos'}</Button></div>
+    {isDirty ? <div className="fixed inset-x-0 z-30 mx-auto max-w-3xl border-t bg-white p-3 sm:hidden" style={{ bottom: keyboardInset > 0 ? `${keyboardInset}px` : 'calc(5rem + env(safe-area-inset-bottom))' }}><Button type="submit" className="min-h-11 w-full" disabled={busy}>{busy ? 'Guardando…' : 'Guardar pesos'}</Button></div> : null}
   </form>;
 }

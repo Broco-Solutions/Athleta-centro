@@ -1,5 +1,7 @@
 # Despliegue de pesos por rutina
 
+La preparación temporal de casos mensuales y la reproducción del esquema previo están en [Pruebas del registro mensual de pesos en Ramiro](./RAMIRO_PESOS_MENSUALES.md).
+
 La migración `20261202125559_routine_weights` crea `sala_routine_weights` y carga los pesos en la misma transacción. Las tablas de entrenamientos históricos conservan sus filas y sus identificadores.
 
 Por rutina, la carga agrupa las semanas originales por mes y número de semana. Una semana con al menos un peso cargado en cualquier día o ejercicio cuenta como utilizada, incluido un cero explícito. Se omiten las semanas completamente vacías. Se toman las últimas cuatro semanas utilizadas y se numeran de 1 a 4 en orden cronológico, con una sola correspondencia para toda la rutina. Las semanas anteriores siguen en el historial con su mes y número originales. El verificador informa su cantidad en `semanas_anteriores_solo_en_historial`. Una rutina con pesos operativos conserva su alineación si se repite la carga.
