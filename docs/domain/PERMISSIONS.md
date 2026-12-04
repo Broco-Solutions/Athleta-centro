@@ -459,6 +459,12 @@ ADMINISTRATIVE
 GENERAL_ADMIN
 ```
 
+El mismo permiso permite crear, consultar, editar y retirar publicaciones de
+Sala, incluidas las de otros autores. El acceso se hereda por la unión de roles.
+Las publicaciones vencidas o retiradas se consultan en el historial de solo
+lectura. El permiso habilita la gestión interna de publicaciones y se mantiene
+independiente del acceso futuro de los alumnos desde el Portal.
+
 Las transiciones exactas continúan regidas por:
 
 ```text

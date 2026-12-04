@@ -41,6 +41,7 @@ model InternalUser {
   sessions                       Session[]
   salaParticipations             SalaParticipation[]
   onlineStudents                 OnlineStudent[]
+  createdSalaAnnouncements       SalaAnnouncement[]
   createdSalaOccurrences         SalaOccurrence[]           @relation("SalaOccurrenceCreatedBy")
   modifiedSalaOccurrences        SalaOccurrence[]           @relation("SalaOccurrenceModifiedBy")
   physicalEvaluationsAsProfessor PhysicalEvaluation[]       @relation("PhysicalEvaluationProfessor")
@@ -1236,6 +1237,24 @@ model ExchangeRate {
 
   @@unique([year, month])
   @@map("exchange_rates")
+}
+
+model SalaAnnouncement {
+  id                    String        @id @default(uuid()) @db.Uuid
+  title                 String        @db.VarChar(120)
+  description           String        @db.VarChar(2000)
+  eventDate             DateTime?     @map("event_date") @db.Date
+  eventTime             DateTime?     @map("event_time") @db.Time(0)
+  expiresOn             DateTime      @map("expires_on") @db.Date
+  requiresParticipation Boolean       @default(false) @map("requires_participation")
+  createdById           String?       @map("created_by_id") @db.Uuid
+  createdBy             InternalUser? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt             DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  withdrawnAt           DateTime?     @map("withdrawn_at") @db.Timestamptz(6)
+
+  @@index([createdById])
+  @@map("sala_announcements")
 }
 
 model SalaScheduleException {

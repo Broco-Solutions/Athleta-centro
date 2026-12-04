@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { DeveloperFooter } from '../branding/developer-footer';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Image from 'next/image';
-import { Activity, ArrowDownLeft, ArrowUpRight, ScanLine, Settings2, CalendarDays, ClipboardList, Dumbbell, LogOut, Menu, PanelLeftClose, PanelLeftOpen, UserCog, UserRound, Users, Wallet, X } from 'lucide-react';
+import { Activity, ArrowDownLeft, ArrowUpRight, ScanLine, Settings2, CalendarDays, ClipboardList, Dumbbell, LogOut, Megaphone, Menu, PanelLeftClose, PanelLeftOpen, UserCog, UserRound, Users, Wallet, X } from 'lucide-react';
 import { Button } from '@athleta/ui';
 import { currentSession, logout } from './auth';
 import { AuthShell } from './auth-shell';
@@ -31,12 +31,21 @@ const checkInNavigationItem: NavigationItem = {
   canAccess: (permissions) => permissions.includes('SALA_AGENDA_MANAGE'),
 };
 
+const announcementsNavigationItem: NavigationItem = {
+  key: 'sala-announcements',
+  href: '/sala/announcements',
+  label: 'Eventos y anuncios',
+  icon: Megaphone,
+  canAccess: (permissions) => permissions.includes('SALA_AGENDA_MANAGE'),
+};
+
 const navigation: NavigationItem[] = [
   { key: 'home', href: '/', label: 'Inicio', icon: Activity, canAccess: () => true },
   { key: 'people', href: '/people', label: 'Personas', icon: Users, canAccess: (permissions) => hasAny(permissions, ['PEOPLE_READ', 'PEOPLE_CREATE', 'PEOPLE_UPDATE_GENERAL']) },
   { key: 'team', href: '/team', label: 'Equipo', icon: UserCog, canAccess: (permissions) => hasDomainPermission(permissions, 'TEAM_') },
   { key: 'sala-agenda', href: '/sala', label: 'Sala', icon: Dumbbell, canAccess: (permissions) => hasAny(permissions, ['SALA_PARTICIPATION_MANAGE', 'SALA_SCHEDULE_MANAGE', 'SALA_AGENDA_MANAGE', 'SALA_ROUTINE_READ', 'SALA_ROUTINE_MANAGE', 'SALA_PHYSICAL_EVALUATION_READ', 'SALA_PHYSICAL_EVALUATION_MANAGE', 'SALA_PAYMENT_READ', 'SALA_PAYMENT_MANAGE']) },
   { key: 'routines', href: '/routines', label: 'Rutinas', icon: ClipboardList, canAccess: (permissions) => permissions.includes('SALA_ROUTINE_MANAGE') },
+  announcementsNavigationItem,
   { key: 'reservations', href: '/reservations', label: 'Reservas', icon: ClipboardList, canAccess: (permissions) => permissions.includes('SALA_RELATION_READ') },
   { key: 'finance-summary', href: '/finance', label: 'Finanzas', icon: Wallet, canAccess: (permissions) => hasDomainPermission(permissions, 'FINANCE_') || permissions.includes('PAYMENT_METHOD_CATALOG_MANAGE') },
 ];
@@ -46,6 +55,7 @@ const professorNavigation: NavigationItem[] = [
   { key: 'sala-agenda', href: '/sala', label: 'Agenda', icon: CalendarDays, canAccess: (permissions) => permissions.includes('SALA_RELATION_READ') },
   { key: 'sala-students', href: '/students', label: 'Alumnos', icon: Users, canAccess: () => true },
   { key: 'routines', href: '/routines', label: 'Rutinas', icon: ClipboardList, canAccess: () => true },
+  announcementsNavigationItem,
 ];
 
 function groupedNavigation(permissions: string[]): NavigationGroup[] {
@@ -58,6 +68,7 @@ function groupedNavigation(permissions: string[]): NavigationGroup[] {
       { key: 'sala-agenda', href: '/sala', label: 'Agenda', icon: CalendarDays, canAccess: (values) => values.includes('SALA_AGENDA_MANAGE') },
       { key: 'sala-students', href: '/students', label: 'Alumnos', icon: Users, canAccess: (values) => values.includes('SALA_PARTICIPATION_MANAGE') },
       { key: 'routines', href: '/routines', label: 'Rutinas', icon: ClipboardList, canAccess: (values) => values.includes('SALA_ROUTINE_MANAGE') },
+      announcementsNavigationItem,
       { key: 'sala-configuration', href: '/sala/configuration', label: 'Configuración', icon: Settings2, canAccess: (values) => hasAny(values, ['SALA_SCHEDULE_MANAGE', 'SALA_PLAN_CATALOG_MANAGE', 'SALA_SERVICE_DURATION_MANAGE']) },
     ] },
     { key: 'finance', label: 'Finanzas', items: [

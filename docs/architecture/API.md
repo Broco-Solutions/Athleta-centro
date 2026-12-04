@@ -2494,6 +2494,33 @@ Shorts y enlaces compartidos. La validación es local y rechaza los enlaces
 inválidos con HTTP 400. Los permisos vigentes son `SALA_ROUTINE_READ` para
 consultar y `SALA_ROUTINE_MANAGE` para escribir.
 
+### Eventos y anuncios
+
+| Método | Ruta | Operation ID |
+| --- | --- | --- |
+| GET | `/api/sala/announcements` | `listSalaAnnouncements` |
+| POST | `/api/sala/announcements` | `createSalaAnnouncement` |
+| PATCH | `/api/sala/announcements/:id` | `updateSalaAnnouncement` |
+| DELETE | `/api/sala/announcements/:id` | `withdrawSalaAnnouncement` |
+
+Las operaciones requieren `SALA_AGENDA_MANAGE`. Las mutaciones aplican los
+controles existentes de sesión, Origin y CSRF. POST publica inmediatamente y
+toma el creador de la sesión. La respuesta incluye solo su nombre y apellido
+cuando están disponibles. El cuerpo de creación requiere `title`, `description`
+y `expiresOn`. `eventDate` y `eventTime` son opcionales y la hora requiere
+fecha. `requiresParticipation` es false por defecto.
+
+GET devuelve `{ data: [...] }` con publicaciones vigentes e históricas en orden
+descendente de creación e identificador. El estado derivado es `ACTIVE`,
+`EXPIRED` o `WITHDRAWN`. Las fechas de calendario usan `YYYY-MM-DD` y la hora
+opcional usa `HH:mm`. PATCH conserva los campos omitidos y acepta null para
+quitar la fecha y la hora del evento. DELETE registra el retiro y devuelve la
+publicación en el envelope `{ data: {...} }`. Las mutaciones sobre publicaciones
+vencidas o retiradas devuelven 409 con `SALA_ANNOUNCEMENT_READ_ONLY`.
+
+La API de esta etapa es de uso interno. La consulta para alumnos presenciales y
+las respuestas de participación quedan para la Parte 2.
+
 ## Clinic
 
 ```text

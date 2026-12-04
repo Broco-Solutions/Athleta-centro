@@ -842,6 +842,23 @@ es válido.
 
 ---
 
+## 43.1. SalaAnnouncement
+
+`SalaAnnouncement` (`sala_announcements`) almacena eventos y anuncios en una
+misma tabla. El título y la descripción admiten hasta 120 y 2000 caracteres.
+`event_date` y `expires_on` son fechas de calendario. `event_time` es opcional
+y una restricción exige `event_date` cuando se informa una hora.
+
+`created_at` registra la publicación inmediata. `created_by_id` referencia
+al usuario interno que publica y se pone en null si ese usuario se elimina.
+`requires_participation` es false por defecto. La fecha operativa de Buenos
+Aires y `withdrawn_at` determinan la vigencia al consultar. El retiro conserva
+la fila para el historial. La tabla no tiene relaciones con agenda, reservas
+o asistencias. La integración con el Portal y el almacenamiento de respuestas
+quedan para la Parte 2.
+
+---
+
 ## 44. SalaScheduleException
 
 Representa excepciones concretas por fecha.

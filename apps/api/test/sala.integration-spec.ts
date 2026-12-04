@@ -88,7 +88,7 @@ describe('Sala configuration API', () => {
     await request(app.getHttpServer()).delete(`/api/sala/movement-patterns/${another.id}`).set('Cookie', denied.cookie).set('x-csrf-token', denied.csrf).expect(403);
     expect(await prisma.exerciseMovementPattern.findUnique({ where: { id: another.id } })).not.toBeNull();
   });
-  async function cleanSalaFixtures() { await prisma.salaClinicalIndication.deleteMany(); await prisma.salaPaymentReversal.deleteMany(); await prisma.salaPaymentAllocation.deleteMany(); await prisma.salaPayment.deleteMany(); await prisma.clinicalPatient.deleteMany(); await prisma.physicalTestResult.deleteMany(); await prisma.physicalEvaluation.deleteMany(); await prisma.physicalTestDefinition.deleteMany(); await prisma.routineExercise.deleteMany(); await prisma.routineDay.deleteMany(); await prisma.routine.deleteMany(); await prisma.onlineStudent.deleteMany(); await prisma.routineTemplate.deleteMany(); await prisma.exerciseDefinition.deleteMany(); await prisma.exerciseMovementPattern.deleteMany(); await prisma.salaOccurrence.deleteMany(); await prisma.oneOffReservation.deleteMany(); await prisma.fixedSalaBooking.deleteMany(); await prisma.salaServiceType.deleteMany(); await prisma.salaCharge.deleteMany(); await prisma.salaBillingConfiguration.deleteMany(); await prisma.salaParticipation.deleteMany(); await prisma.salaScheduleException.deleteMany(); await prisma.salaScheduleSlot.deleteMany(); await prisma.salaPlan.deleteMany(); await prisma.salaConfiguration.deleteMany(); await prisma.paperHealthDeclaration.deleteMany(); await prisma.healthDeclaration.deleteMany(); await prisma.session.deleteMany(); await prisma.internalCredential.deleteMany(); await prisma.internalUserRole.deleteMany(); await prisma.internalUser.deleteMany(); await prisma.portalCredential.deleteMany(); await prisma.person.deleteMany(); }
+  async function cleanSalaFixtures() { await prisma.salaAnnouncement.deleteMany(); await prisma.salaClinicalIndication.deleteMany(); await prisma.salaPaymentReversal.deleteMany(); await prisma.salaPaymentAllocation.deleteMany(); await prisma.salaPayment.deleteMany(); await prisma.clinicalPatient.deleteMany(); await prisma.physicalTestResult.deleteMany(); await prisma.physicalEvaluation.deleteMany(); await prisma.physicalTestDefinition.deleteMany(); await prisma.routineExercise.deleteMany(); await prisma.routineDay.deleteMany(); await prisma.routine.deleteMany(); await prisma.onlineStudent.deleteMany(); await prisma.routineTemplate.deleteMany(); await prisma.exerciseDefinition.deleteMany(); await prisma.exerciseMovementPattern.deleteMany(); await prisma.salaOccurrence.deleteMany(); await prisma.oneOffReservation.deleteMany(); await prisma.fixedSalaBooking.deleteMany(); await prisma.salaServiceType.deleteMany(); await prisma.salaCharge.deleteMany(); await prisma.salaBillingConfiguration.deleteMany(); await prisma.salaParticipation.deleteMany(); await prisma.salaScheduleException.deleteMany(); await prisma.salaScheduleSlot.deleteMany(); await prisma.salaPlan.deleteMany(); await prisma.salaConfiguration.deleteMany(); await prisma.paperHealthDeclaration.deleteMany(); await prisma.healthDeclaration.deleteMany(); await prisma.session.deleteMany(); await prisma.internalCredential.deleteMany(); await prisma.internalUserRole.deleteMany(); await prisma.internalUser.deleteMany(); await prisma.portalCredential.deleteMany(); await prisma.person.deleteMany(); }
   beforeAll(async () => { app = (await Test.createTestingModule({ imports: [AppModule] }).compile()).createNestApplication(); app.use(cookieParser()); app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true })); app.setGlobalPrefix('api'); await app.init(); prisma = app.get(PrismaService); users = app.get(InternalUserService); auth = app.get(AuthService); sala = app.get(SalaService); await cleanSalaFixtures(); });
   beforeEach(() => {
     // This app is shared across cases that move the clock forward and backward.
@@ -99,6 +99,142 @@ describe('Sala configuration API', () => {
   afterAll(() => app.close());
   const uniqueDni = () => `${Date.now()}${Math.floor(Math.random() * 100000)}`.slice(-12);
   async function session(role: Role | Role[], httpApp = app, suffix = '') { const roles = Array.isArray(role) ? role : [role]; const user = await users.create({ firstName: 'Sala', lastName: 'User', email: `${roles.join('-').toLowerCase()}${suffix}@sala.test`, roles }); await auth.provisionCredential(user.id, 'ValidPass1!'); await prisma.internalCredential.update({ where: { internalUserId: user.id }, data: { mustChangePassword: false } }); const login = await request(httpApp.getHttpServer()).post('/api/auth/login').send({ email: user.email, password: 'ValidPass1!' }).expect(200); return { cookie: login.headers['set-cookie'][0] as string, csrf: login.body.data.csrfToken as string, userId: user.id }; }
+  describe('announcements', () => {
+    const path = '/api/sala/announcements';
+    const input = { title: 'Aviso de Sala', description: 'Cambio de horario', expiresOn: '2099-12-19' };
+    const agent = (actor: Awaited<ReturnType<typeof session>>) => request.agent(app.getHttpServer())
+      .set('Cookie', actor.cookie).set('x-csrf-token', actor.csrf);
+
+    async function agendaSnapshot() {
+      return Promise.all([
+        prisma.salaScheduleSlot.findMany(), prisma.salaScheduleException.findMany(),
+        prisma.fixedSalaBooking.findMany(), prisma.oneOffReservation.findMany(),
+        prisma.salaOccurrence.findMany(), prisma.salaPayment.findMany(),
+      ]);
+    }
+
+    it('publishes immediately, preserves calendar fields and creator, and keeps the withdrawal in history', async () => {
+      const professor = await session(Role.PROFESSOR);
+      const administrative = await session(Role.ADMINISTRATIVE);
+      const before = await agendaSnapshot();
+      const created = (await agent(professor).post(path).send({ ...input, title: ' Aviso de Sala ', description: ' Cierre de Sala\nCambio de horario ' }).expect(201)).body.data;
+      expect(created).toMatchObject({
+        ...input, description: 'Cierre de Sala\nCambio de horario', eventDate: null, eventTime: null,
+        requiresParticipation: false, status: 'ACTIVE', withdrawnAt: null,
+      });
+      expect(created.createdBy).toEqual({ firstName: 'Sala', lastName: 'User' });
+      expect(await prisma.salaAnnouncement.findUnique({ where: { id: created.id } })).toMatchObject({ createdById: professor.userId });
+
+      const event = (await agent(professor).post(path).send({
+        ...input, title: 'Jornada', expiresOn: '2099-12-18', eventDate: '2099-12-19', eventTime: '00:05', requiresParticipation: true,
+      }).expect(201)).body.data;
+      expect(event).toMatchObject({ title: 'Jornada', expiresOn: '2099-12-18', eventDate: '2099-12-19', eventTime: '00:05', requiresParticipation: true });
+      expect((await agent(administrative).get(path).expect(200)).body.data.map((item: { id: string }) => item.id)).toEqual([event.id, created.id]);
+
+      const eventPath = path + '/' + event.id;
+      const edited = (await agent(administrative).patch(eventPath).send({ title: 'Nueva jornada' }).expect(200)).body.data;
+      expect(edited).toMatchObject({ id: event.id, createdAt: event.createdAt, title: 'Nueva jornada', eventDate: event.eventDate, eventTime: event.eventTime, requiresParticipation: true });
+      await agent(administrative).patch(eventPath).send({ eventDate: null }).expect(400);
+      expect(await prisma.salaAnnouncement.findUnique({ where: { id: event.id } })).toMatchObject({ eventDate: new Date('2099-12-19'), title: 'Nueva jornada' });
+      expect((await agent(administrative).patch(eventPath).send({ eventDate: null, eventTime: null, requiresParticipation: false }).expect(200)).body.data)
+        .toMatchObject({ eventDate: null, eventTime: null, requiresParticipation: false });
+
+      const withdrawn = (await agent(administrative).delete(eventPath).expect(200)).body.data;
+      expect(withdrawn).toMatchObject({ id: event.id, status: 'WITHDRAWN', withdrawnAt: expect.any(String) });
+      await agent(administrative).patch(eventPath).send({ title: 'Otro aviso' }).expect(409);
+      await agent(administrative).delete(eventPath).expect(409);
+      expect(await prisma.salaAnnouncement.findUnique({ where: { id: event.id } })).toMatchObject({ withdrawnAt: new Date(withdrawn.withdrawnAt), title: 'Nueva jornada' });
+      expect((await agent(professor).get(path).expect(200)).body.data).toEqual([withdrawn, created]);
+      expect(await agendaSnapshot()).toEqual(before);
+
+      await prisma.session.deleteMany({ where: { internalUserId: professor.userId } });
+      await prisma.internalUserRole.deleteMany({ where: { internalUserId: professor.userId } });
+      await prisma.internalCredential.deleteMany({ where: { internalUserId: professor.userId } });
+      await prisma.internalUser.delete({ where: { id: professor.userId } });
+      expect((await agent(administrative).get(path).expect(200)).body.data[0]).toMatchObject({ id: event.id, createdBy: null, status: 'WITHDRAWN' });
+    });
+
+    it('validates required fields, length, strict dates, hours, and optional values', async () => {
+      const professor = await session(Role.PROFESSOR);
+      for (const invalid of [
+        {}, { ...input, title: '   ' }, { ...input, description: '   ' }, { ...input, expiresOn: undefined },
+        { ...input, title: '✉️'.repeat(61) }, { ...input, description: 'Texto\u0000' },
+        { ...input, title: 'a'.repeat(121) }, { ...input, description: 'a'.repeat(2001) },
+        { ...input, expiresOn: '2099-02-29' }, { ...input, expiresOn: '2099-12-19T10:00:00Z' },
+        { ...input, eventDate: '2099-02-30' }, { ...input, eventDate: '0000-01-01' },
+        { ...input, eventTime: '10:00' }, { ...input, eventDate: '2099-12-19', eventTime: '24:00' },
+        { ...input, eventDate: '2099-12-19', eventTime: '10:00\n' }, { ...input, requiresParticipation: null },
+        { ...input, expiresOn: '2000-01-01' }, { ...input, createdById: randomUUID() },
+      ]) await agent(professor).post(path).send(invalid).expect(400);
+      expect(await prisma.salaAnnouncement.count()).toBe(0);
+
+      const created = (await agent(professor).post(path).send({ ...input, title: 'á'.repeat(120), description: 'd'.repeat(2000) }).expect(201)).body.data;
+      for (const invalid of [{ title: null }, { description: null }, { expiresOn: null }, { requiresParticipation: null }, { expiresOn: '2000-01-01' }]) {
+        await agent(professor).patch(path + '/' + created.id).send(invalid).expect(400);
+      }
+      await agent(professor).patch(path + '/invalid').send({ title: 'Aviso' }).expect(400);
+      await agent(professor).delete(path + '/invalid').expect(400);
+      await agent(professor).delete(path + '/' + randomUUID()).expect(404);
+    });
+
+    it('keeps an announcement active through the last second of its Buenos Aires expiry day', async () => {
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+      try {
+        jest.setSystemTime(new Date('2026-12-20T02:59:59Z'));
+        const professor = await session(Role.PROFESSOR);
+        const created = (await agent(professor).post(path).send({ ...input, expiresOn: '2026-12-19' }).expect(201)).body.data;
+        expect(created.status).toBe('ACTIVE');
+        expect((await agent(professor).get(path).expect(200)).body.data[0].status).toBe('ACTIVE');
+        const idPath = path + '/' + created.id;
+        await agent(professor).patch(idPath).send({ expiresOn: '2026-12-19' }).expect(200);
+
+        jest.setSystemTime(new Date('2026-12-20T03:00:00Z'));
+        expect((await agent(professor).get(path).expect(200)).body.data[0]).toMatchObject({ id: created.id, status: 'EXPIRED', withdrawnAt: null });
+        await agent(professor).patch(idPath).send({ expiresOn: '2026-12-21' }).expect(409);
+        await agent(professor).delete(idPath).expect(409);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('allows exactly one concurrent withdrawal', async () => {
+      const professor = await session(Role.PROFESSOR);
+      const created = (await agent(professor).post(path).send(input).expect(201)).body.data;
+      const idPath = path + '/' + created.id;
+      const attempts = await Promise.all([agent(professor).delete(idPath), agent(professor).delete(idPath)]);
+      expect(attempts.map(result => result.status).sort()).toEqual([200, 409]);
+      expect(await prisma.salaAnnouncement.findUnique({ where: { id: created.id } })).toMatchObject({
+        withdrawnAt: new Date(attempts.find(result => result.status === 200)!.body.data.withdrawnAt),
+      });
+    });
+
+    it('requires internal sessions, CSRF, and the existing agenda permission for every operation', async () => {
+      const idPath = path + '/' + randomUUID();
+      await request(app.getHttpServer()).get(path).expect(401);
+      await request(app.getHttpServer()).post(path).send(input).expect(401);
+      for (const roles of [Role.PROFESSOR, Role.ADMINISTRATIVE, Role.GENERAL_ADMIN, [Role.PROFESSOR, Role.KINESIOLOGIST]]) {
+        const actor = await session(roles, app, '-allowed');
+        await agent(actor).get(path).expect(200);
+        await agent(actor).post(path).send(input).expect(201);
+        await agent(actor).patch(idPath).send({ title: 'Editado' }).expect(404);
+        await agent(actor).delete(idPath).expect(404);
+        const missingCsrf = await request(app.getHttpServer()).post(path).set('Cookie', actor.cookie).send(input).expect(401);
+        expect(missingCsrf.body.code).toBe('CSRF_INVALID');
+        await request(app.getHttpServer()).patch(idPath).set('Cookie', actor.cookie).set('x-csrf-token', 'invalid').send({ title: 'Editado' }).expect(401);
+        await request(app.getHttpServer()).delete(idPath).set('Cookie', actor.cookie).expect(401);
+        const foreignOrigin = await agent(actor).post(path).set('Origin', 'https://invalid-origin.example.test').send(input).expect(401);
+        expect(foreignOrigin.body.code).toBe('CSRF_INVALID');
+      }
+      for (const role of [Role.KINESIOLOGIST, Role.OSTEOPATH, Role.BROCO_SUPPORT]) {
+        const actor = await session(role);
+        await agent(actor).get(path).expect(403);
+        await agent(actor).post(path).send(input).expect(403);
+        await agent(actor).patch(idPath).send({ title: 'Editado' }).expect(403);
+        await agent(actor).delete(idPath).expect(403);
+      }
+    });
+  });
+
   describe('student modality correction', () => {
     async function modalityFixture() {
       const professor = await session(Role.PROFESSOR);

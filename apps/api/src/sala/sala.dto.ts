@@ -1,8 +1,8 @@
 import { YOUTUBE_VIDEO_URL_ERROR } from '@athleta/contracts/youtube-video';
 import { PartialType } from '@nestjs/swagger';
 import { CreatePersonDto, PersonResponseDto } from '../people/person.dto';
-import { Type } from 'class-transformer';
-import { ArrayMinSize, ArrayUnique, IsArray, IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, MaxLength, Max, Min, MinLength, ValidateNested } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import { ArrayMinSize, ArrayUnique, IsArray, IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, MaxLength, Max, Min, MinLength, NotContains, ValidateIf, ValidateNested } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional, IntersectionType, PickType } from '@nestjs/swagger';
 import { SalaOccurrenceStatus, SalaScheduleExceptionType, SalaWeekday } from '@prisma/client';
 
@@ -517,4 +517,77 @@ export class ReassignFixedOccurrenceDto {
   @ApiProperty({ type: String, format: 'date' }) @Matches(/^\d{4}-\d{2}-\d{2}$/) @IsDateString({ strict: true }) targetDate!: string;
   @ApiProperty({ type: String, format: 'uuid' }) @IsUUID() scheduleSlotId!: string;
   @ApiProperty({ type: String, pattern: '^([01]\\d|2[0-3]):00$' }) @Matches(/^([01]\d|2[0-3]):00$/) startTime!: string;
+}
+
+const announcementDatePattern = /^(?!0000)\d{4}-\d{2}-\d{2}(?![\s\S])/;
+const announcementTimePattern = /^(?:[01]\d|2[0-3]):[0-5]\d(?![\s\S])/;
+const trimAnnouncementText = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() : value;
+
+export class SalaAnnouncementDto {
+  @ApiProperty({ type: String, minLength: 1, maxLength: 120 })
+  @Transform(trimAnnouncementText)
+  @IsString()
+  @Matches(/^[\s\S]{1,120}$/u, { message: 'Ingresá un título de hasta 120 caracteres.' })
+  @NotContains('\u0000')
+  title!: string;
+
+  @ApiProperty({ type: String, minLength: 1, maxLength: 2000 })
+  @Transform(trimAnnouncementText)
+  @IsString()
+  @Matches(/^[\s\S]{1,2000}$/u, { message: 'Ingresá una descripción de hasta 2000 caracteres.' })
+  @NotContains('\u0000')
+  description!: string;
+
+  @ApiPropertyOptional({ type: String, format: 'date', nullable: true })
+  @IsOptional()
+  @Matches(announcementDatePattern)
+  @IsDateString({ strict: true })
+  eventDate?: string | null;
+
+  @ApiPropertyOptional({ type: String, example: '10:00', nullable: true })
+  @IsOptional()
+  @Matches(announcementTimePattern)
+  eventTime?: string | null;
+
+  @ApiProperty({ type: String, format: 'date' })
+  @Matches(announcementDatePattern)
+  @IsDateString({ strict: true })
+  expiresOn!: string;
+
+  @ApiPropertyOptional({ type: Boolean, default: false })
+  @ValidateIf((_object, value: unknown) => value !== undefined)
+  @IsBoolean()
+  requiresParticipation?: boolean;
+}
+
+export class UpdateSalaAnnouncementDto extends PartialType(SalaAnnouncementDto, { skipNullProperties: false }) {}
+
+export const salaAnnouncementStatuses = ['ACTIVE', 'EXPIRED', 'WITHDRAWN'] as const;
+
+export class SalaAnnouncementCreatorDto {
+  @ApiProperty({ type: String }) firstName!: string;
+  @ApiProperty({ type: String }) lastName!: string;
+}
+
+export class SalaAnnouncementResponseDto {
+  @ApiProperty({ type: String, format: 'uuid' }) id!: string;
+  @ApiProperty({ type: String, maxLength: 120 }) title!: string;
+  @ApiProperty({ type: String, maxLength: 2000 }) description!: string;
+  @ApiProperty({ type: String, format: 'date', nullable: true }) eventDate!: string | null;
+  @ApiProperty({ type: String, example: '10:00', nullable: true }) eventTime!: string | null;
+  @ApiProperty({ type: String, format: 'date' }) expiresOn!: string;
+  @ApiProperty({ type: Boolean }) requiresParticipation!: boolean;
+  @ApiProperty({ type: () => SalaAnnouncementCreatorDto, nullable: true }) createdBy!: SalaAnnouncementCreatorDto | null;
+  @ApiProperty({ type: String, format: 'date-time' }) createdAt!: string;
+  @ApiProperty({ type: String, format: 'date-time' }) updatedAt!: string;
+  @ApiProperty({ type: String, format: 'date-time', nullable: true }) withdrawnAt!: string | null;
+  @ApiProperty({ enum: salaAnnouncementStatuses }) status!: typeof salaAnnouncementStatuses[number];
+}
+
+export class SalaAnnouncementEnvelopeDto {
+  @ApiProperty({ type: () => SalaAnnouncementResponseDto }) data!: SalaAnnouncementResponseDto;
+}
+
+export class SalaAnnouncementListEnvelopeDto {
+  @ApiProperty({ type: () => [SalaAnnouncementResponseDto] }) data!: SalaAnnouncementResponseDto[];
 }

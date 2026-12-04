@@ -464,6 +464,7 @@ El dominio Sala contiene:
 SalaParticipation
 SalaScheduleSlot
 SalaScheduleException
+SalaAnnouncement
 FixedSalaBooking
 OneOffReservation
 SalaOccurrence
@@ -474,6 +475,24 @@ Plan
 ExerciseDefinition
 PhysicalTestDefinition
 ```
+
+---
+
+### Eventos y anuncios
+
+Una publicación de Sala comunica una novedad o un evento y puede solicitar
+confirmación de participación. Se publica al guardar. Sus destinatarios son
+todos los alumnos con participación presencial activa (`endDate: null` y
+`plan.isOnline: false`), con independencia de la vigencia de su cuota. El
+criterio se aplicará al consultar desde el Portal en la Parte 2, también para
+quienes se incorporen mientras la publicación siga vigente.
+
+La fecha de vencimiento es inclusiva en `America/Argentina/Buenos_Aires`.
+Administración y profesores pueden editar o retirar una publicación vigente.
+Las vencidas y retiradas se conservan en el historial de solo lectura. Las
+publicaciones son comunicaciones independientes de la agenda, los turnos y las
+asistencias. La visualización en el Portal y las respuestas quedan para la
+Parte 2.
 
 ---
 

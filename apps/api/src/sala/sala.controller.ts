@@ -1,3 +1,4 @@
+import { SalaAnnouncementDto, SalaAnnouncementEnvelopeDto, SalaAnnouncementListEnvelopeDto, UpdateSalaAnnouncementDto } from './sala.dto';
 import { ChangeStudentModalityDto, StudentModalityEnvelopeDto, OnlineStudentEnrollmentDto, OnlineStudentEnrollmentEnvelopeDto, OnlineStudentEnvelopeDto } from './sala.dto';
 import { SalaCatalogPlanListEnvelopeDto, UpdateActiveRoutineExercisesDto, UpdateScheduledRoutineDto } from './sala.dto';
 import { MovementPatternDto, MovementPatternEnvelopeDto, MovementPatternListEnvelopeDto } from './sala.dto';
@@ -16,6 +17,42 @@ import type { Request } from 'express';
 @ApiTags('Sala') @Controller('sala') @UseGuards(PermissionsGuard)
 export class SalaController {
   constructor(private readonly sala: SalaService, private readonly training: TrainingRecordService) {}
+  @Get('announcements')
+  @RequirePermissions('SALA_AGENDA_MANAGE')
+  @ApiOperation({ operationId: 'listSalaAnnouncements' })
+  @ApiOkResponse({ type: SalaAnnouncementListEnvelopeDto })
+  async listAnnouncements() {
+    return { data: await this.sala.listAnnouncements() };
+  }
+
+  @Post('announcements')
+  @RequirePermissions('SALA_AGENDA_MANAGE')
+  @ApiOperation({ operationId: 'createSalaAnnouncement' })
+  @ApiBody({ type: SalaAnnouncementDto })
+  @ApiCreatedResponse({ type: SalaAnnouncementEnvelopeDto })
+  async createAnnouncement(@Body() body: SalaAnnouncementDto, @CurrentActor() actor: InternalActor) {
+    return { data: await this.sala.createAnnouncement(body, actor.id) };
+  }
+
+  @Patch('announcements/:id')
+  @RequirePermissions('SALA_AGENDA_MANAGE')
+  @ApiOperation({ operationId: 'updateSalaAnnouncement' })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiBody({ type: UpdateSalaAnnouncementDto })
+  @ApiOkResponse({ type: SalaAnnouncementEnvelopeDto })
+  async updateAnnouncement(@Param('id', ParseUUIDPipe) id: string, @Body() body: UpdateSalaAnnouncementDto) {
+    return { data: await this.sala.updateAnnouncement(id, body) };
+  }
+
+  @Delete('announcements/:id')
+  @RequirePermissions('SALA_AGENDA_MANAGE')
+  @ApiOperation({ operationId: 'withdrawSalaAnnouncement' })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiOkResponse({ type: SalaAnnouncementEnvelopeDto })
+  async withdrawAnnouncement(@Param('id', ParseUUIDPipe) id: string) {
+    return { data: await this.sala.withdrawAnnouncement(id) };
+  }
+
   @Post('people/:personId/health-declarations/register-paper') @RequirePermissions('SALA_PARTICIPATION_MANAGE') @ApiOperation({ operationId: 'registerPaperHealthDeclaration' }) @ApiParam({ name: 'personId', type: String, format: 'uuid' }) @ApiBody({ type: RegisterPaperHealthDeclarationDto }) @ApiCreatedResponse({ type: HealthDeclarationStatusEnvelopeDto })
   async registerPaperHealthDeclaration(@Req() request: Request & { athletaUserId?: string }, @Param('personId', ParseUUIDPipe) personId: string, @Body() body: RegisterPaperHealthDeclarationDto, @CurrentActor() actor: InternalActor) { await this.sala.assertPersonVisible(personId, actor); return { data: await this.sala.registerPaperHealthDeclaration(personId, body.signedOn, this.actor(request)) }; }
   @Get('people/:personId/health-declaration/status') @RequirePermissions('SALA_RELATION_READ') @ApiOperation({ operationId: 'getPersonHealthDeclarationStatus' }) @ApiParam({ name: 'personId', type: String, format: 'uuid' }) @ApiOkResponse({ type: HealthDeclarationStatusEnvelopeDto })
