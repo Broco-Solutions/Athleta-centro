@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { CalendarDays, Check, ChevronLeft, ChevronRight, Megaphone, Pause, Play } from 'lucide-react';
+import { CalendarDays, Check, ChevronLeft, ChevronRight, Clock, Megaphone, Pause, Play } from 'lucide-react';
 import { Button } from '@athleta/ui';
 import type { PortalSalaAnnouncementDto } from '@athleta/api-client';
 import { formatOperationalDate } from '../../lib/operational-date';
@@ -96,7 +96,7 @@ export function PortalAnnouncementsCarousel({ announcements, canRespond, savingI
     ref={container}
     aria-labelledby={heading}
     aria-roledescription="carrusel"
-    className="min-w-0 rounded-lg border border-border bg-white"
+    className="min-w-0 rounded-2xl border border-border bg-surface"
     onPointerEnter={event => { if (event.pointerType === 'mouse') setHover(true); }}
     onPointerLeave={event => { if (event.pointerType === 'mouse') setHover(false); }}
     onFocusCapture={event => setFocus(event.target.matches(':focus-visible'))}
@@ -122,18 +122,18 @@ export function PortalAnnouncementsCarousel({ announcements, canRespond, savingI
     }}
     onTouchCancel={() => { touch.current = null; setTouching(false); }}
   >
-    <div className="flex min-h-11 items-center justify-between gap-3 px-4 pt-2 sm:px-5">
-      <h2 id={heading} className="text-lg font-semibold">Eventos y anuncios</h2>
-      {count > 1 && <div className="flex shrink-0 items-center gap-1">
-        <span className="text-sm tabular-nums text-muted-foreground">{index + 1} de {count}</span>
-        <Button variant="ghost" className="min-h-11 min-w-11 justify-center px-0" aria-label={paused ? 'Reanudar avance automático' : 'Pausar avance automático'} onClick={() => setPaused(value => !value)}>
+    <div className="flex min-h-14 items-center justify-between gap-2 rounded-t-[inherit] bg-sidebar px-3 py-2.5 text-sidebar-foreground min-[360px]:px-4 sm:px-5">
+      <h2 id={heading} className="text-sm leading-tight font-semibold min-[360px]:text-base sm:text-lg">Eventos y anuncios</h2>
+      {count > 1 && <div className="flex shrink-0 items-center gap-2">
+        <span className="rounded-lg bg-white/10 px-2 py-1 text-sm font-semibold whitespace-nowrap tabular-nums">{index + 1} de {count}</span>
+        <Button variant="ghost" className={styles.playback} aria-label={paused ? 'Reanudar avance automático' : 'Pausar avance automático'} onClick={() => setPaused(value => !value)}>
           {paused ? <Play size={16} aria-hidden="true" /> : <Pause size={16} aria-hidden="true" />}
         </Button>
       </div>}
     </div>
     <div
       ref={viewport}
-      className="relative isolate touch-pan-y overflow-hidden transition-[height] duration-300 ease-out motion-reduce:transition-none"
+      className="relative isolate touch-pan-y overflow-clip transition-[height] duration-300 ease-out motion-reduce:transition-none"
       aria-live={playing ? 'off' : 'polite'}
     >
       {announcements.map(item => {
@@ -142,26 +142,33 @@ export function PortalAnnouncementsCarousel({ announcements, canRespond, savingI
         const entering = active && moving;
         const leaving = !active && moving?.from === item.id;
         const Icon = item.requiresParticipation ? CalendarDays : Megaphone;
+        const expiration = <p className="flex items-start gap-2 text-sm leading-relaxed text-muted-foreground">
+          <Clock size={16} className="mt-0.5 shrink-0 text-[var(--accent-text)]" aria-hidden="true" />
+          <span>{item.requiresParticipation ? 'Podés responder hasta el' : 'Aviso vigente hasta el'} {formatOperationalDate(item.expiresOn)}.</span>
+        </p>;
         return <article key={item.id} ref={active ? activeSlide : undefined} inert={!active} aria-hidden={!active}
-          className={`${styles.slide} min-w-0 space-y-3 p-4 sm:px-5 ${active ? 'relative z-10' : 'absolute inset-x-0 top-0'} ${!active && !leaving ? 'invisible' : ''}`}
+          className={`${styles.slide} min-w-0 space-y-4 p-4 sm:p-5 ${active ? 'relative z-10' : 'absolute inset-x-0 top-0'} ${!active && !leaving ? 'invisible' : ''}`}
           data-slide-motion={entering ? `enter-${moving.direction}` : leaving ? `exit-${moving.direction}` : undefined}
           onAnimationEnd={leaving ? event => { if (event.target === event.currentTarget) setTransition(undefined); } : undefined}
         >
           <div className="flex items-start gap-3">
-            <Icon size={20} className="mt-0.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-[color-mix(in_srgb,var(--primary)_35%,var(--surface))] sm:size-12">
+              <Icon size={21} aria-hidden="true" />
+            </span>
             <div className="min-w-0">
-              <h3 className="font-semibold [overflow-wrap:anywhere]">{item.title}</h3>
-              {item.eventDate && <p className="mt-1 text-sm text-muted-foreground">
+              <p className="mb-1 text-xs font-bold tracking-wider text-[var(--accent-text)]">{item.requiresParticipation ? 'EVENTO' : 'AVISO'}</p>
+              <h3 className="text-xl leading-tight font-semibold [overflow-wrap:anywhere] sm:text-2xl">{item.title}</h3>
+              {item.eventDate && <p className="mt-1 text-sm text-muted-foreground sm:text-base">
                 {formatOperationalDate(item.eventDate)}{item.eventTime && ` · ${item.eventTime} hs`}
               </p>}
             </div>
           </div>
-          <p className="whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">{item.description}</p>
-          {item.requiresParticipation && <div className="space-y-2 border-t border-border pt-3">
-            <p className="text-sm font-medium">¿Vas a participar?</p>
-            <div role="group" aria-label="Confirmación de participación" className="flex flex-col gap-2 sm:flex-row">
+          <p className="text-base leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{item.description}</p>
+          {item.requiresParticipation ? <div className={`${styles.notice} space-y-2.5`}>
+            <p className="text-base font-semibold">¿Vas a participar?</p>
+            <div role="group" aria-label="Confirmación de participación" className="flex flex-col gap-2.5">
               {[true, false].map(value => <Button key={String(value)}
-                className="min-h-11 justify-center"
+                className={styles.response}
                 aria-pressed={item.participates === value}
                 disabled={!canRespond || blocked}
                 variant={item.participates === value ? 'primary' : 'secondary'}
@@ -175,23 +182,21 @@ export function PortalAnnouncementsCarousel({ announcements, canRespond, savingI
                 {item.participates ? 'Participación confirmada.' : 'Registraste que no participarás.'}
               </p>}
             {saveError?.id === item.id && <p role="alert" className="text-sm text-[var(--error-text)]">{saveError.message}</p>}
-          </div>}
-          <p className="text-sm text-muted-foreground">
-            {item.requiresParticipation ? 'Podés responder hasta el' : 'Aviso vigente hasta el'} {formatOperationalDate(item.expiresOn)}.
-          </p>
+            {expiration}
+          </div> : <div className={styles.notice}>{expiration}</div>}
         </article>;
       })}
     </div>
-    {count > 1 && <div className="flex min-w-0 items-center justify-between gap-1 border-t border-border px-2 sm:px-4">
-      <Button variant="ghost" className="min-h-11 min-w-11 justify-center px-0" aria-label="Publicación anterior" disabled={blocked} onClick={() => goTo(index - 1, 'previous')}><ChevronLeft size={18} aria-hidden="true" /></Button>
+    {count > 1 && <div className="flex min-w-0 items-center justify-between gap-1 rounded-b-[inherit] bg-surface-muted px-2 py-1 sm:px-4">
+      <Button variant="ghost" className={styles.arrow} aria-label="Publicación anterior" disabled={blocked} onClick={() => goTo(index - 1, 'previous')}><ChevronLeft size={20} aria-hidden="true" /></Button>
       <div className="flex min-w-0 flex-1 flex-wrap justify-center" role="group" aria-label="Elegir publicación">
-        {announcements.map((item, position) => <Button key={item.id} variant="ghost" className="min-h-11 min-w-11 justify-center px-0"
+        {announcements.map((item, position) => <Button key={item.id} variant="ghost" className={styles.position}
           aria-label={`Ir a la publicación ${position + 1}`} aria-current={position === index ? 'true' : undefined}
           disabled={blocked} onClick={() => goTo(position, position < index ? 'previous' : 'next')}>
-          <span className={`size-2.5 rounded-full border border-current ${position === index ? 'bg-current' : ''}`} aria-hidden="true" />
+          <span className={styles.indicator} aria-hidden="true" />
         </Button>)}
       </div>
-      <Button variant="ghost" className="min-h-11 min-w-11 justify-center px-0" aria-label="Publicación siguiente" disabled={blocked} onClick={() => goTo(index + 1, 'next')}><ChevronRight size={18} aria-hidden="true" /></Button>
+      <Button variant="ghost" className={styles.arrow} aria-label="Publicación siguiente" disabled={blocked} onClick={() => goTo(index + 1, 'next')}><ChevronRight size={20} aria-hidden="true" /></Button>
     </div>}
   </section>;
 }

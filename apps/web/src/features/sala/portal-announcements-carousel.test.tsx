@@ -31,6 +31,7 @@ it('renders no empty section and keeps a single informative card fixed without t
   expect(screen.queryByRole('region')).not.toBeInTheDocument();
   rerender(<PortalAnnouncementsCarousel {...props} announcements={[notices[1]!]} />);
   expect(title()).toBe('Segunda');
+  expect(screen.getByText('AVISO')).toBeVisible();
   expect(screen.getByText(/<b>Información<\/b>/)).toHaveClass('whitespace-pre-wrap');
   expect(within(region()).queryByRole('button')).not.toBeInTheDocument();
   expect(vi.getTimerCount()).toBe(0);
@@ -122,6 +123,8 @@ it('keeps the selected slide during saving, errors and response updates, then ad
   const { rerender } = render(<PortalAnnouncementsCarousel {...base} announcements={ordered} />);
   fireEvent.click(next());
   const positive = screen.getByRole('button', { name: 'Sí, voy a participar' });
+  expect(positive).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.getByRole('button', { name: 'No voy a participar' })).toHaveAttribute('aria-pressed', 'false');
   fireEvent.click(positive);
   expect(onRespond).toHaveBeenCalledWith('0', true);
   rerender(<PortalAnnouncementsCarousel {...base} announcements={ordered} savingId="0" />);

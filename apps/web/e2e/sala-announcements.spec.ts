@@ -36,7 +36,7 @@ test('manages Sala communications from the professor and administrative workspac
   await page.getByLabel('Hora del evento (opcional)').fill('10:00');
   await page.getByRole('checkbox', { name: 'Solicitar confirmación de participación' }).check();
   await page.getByRole('button', { name: 'Publicar' }).click();
-  await expect(page.getByText('Evento: 18/12/2099 · 10:00 hs')).toBeVisible();
+  await expect(page.getByText('18/12/2099 · 10:00 hs')).toBeVisible();
 
   for (const [title, description] of [
     ['Horarios de fin de año', 'El gimnasio cerrará a las 18 h.'],
@@ -59,18 +59,31 @@ test('manages Sala communications from the professor and administrative workspac
   await page.keyboard.press('Escape');
   await expect(page.getByRole('tooltip')).toHaveCount(0);
 
-  for (const width of [1440, 768, 390]) {
+  for (const width of [1440, 768, 430, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.screenshot({ path: testInfo.outputPath(`publicaciones-${width}.png`), fullPage: true });
   }
 
+  await page.setViewportSize({ width: 390, height: 900 });
   await page.getByRole('button', { name: 'Abrir menú' }).click();
   const mobile = page.getByRole('navigation', { name: 'Navegación móvil' });
   await expect(mobile.getByRole('link', { name: 'Eventos y anuncios' })).toHaveAttribute('aria-current', 'page');
   await mobile.getByRole('link', { name: 'Eventos y anuncios' }).click();
 
-  await page.getByRole('article').filter({ hasText: 'Horarios de fin de año' }).getByRole('button', { name: 'Retirar' }).click();
+  const notice = page.getByRole('article').filter({ hasText: 'Horarios de fin de año' });
+  const actions = notice.getByRole('button', { name: 'Más acciones' });
+  await actions.click();
+  await page.keyboard.press('Tab');
+  await expect(notice.getByRole('button', { name: 'Retirar' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(actions).toBeFocused();
+  await expect(actions).toHaveAttribute('aria-expanded', 'false');
+  await actions.click();
+  await notice.getByRole('heading', { name: 'Horarios de fin de año' }).click();
+  await expect(actions).toHaveAttribute('aria-expanded', 'false');
+  await actions.click();
+  await notice.getByRole('button', { name: 'Retirar' }).click();
   await expect(page.getByText('¿Querés retirar esta publicación? Dejará de estar disponible para los alumnos.')).toBeVisible();
   await page.getByRole('button', { name: 'Confirmar retiro' }).click();
   await expect(page.getByText('Publicación retirada correctamente.')).toBeVisible();
@@ -114,7 +127,12 @@ test('rotates Portal publications, saves both answers and retains participation 
   ];
   for (const [index, entry] of announcements.entries()) {
     await newPublication(page, entry.title, entry.description);
-    if (index === 2) await page.getByRole('checkbox', { name: 'Solicitar confirmación de participación' }).check();
+    if (index === 1) await page.getByLabel('Fecha del evento (opcional)').fill('2099-12-17');
+    if (index === 2) {
+      await page.getByLabel('Fecha del evento (opcional)').fill('2099-12-18');
+      await page.getByLabel('Hora del evento (opcional)').fill('22:00');
+      await page.getByRole('checkbox', { name: 'Solicitar confirmación de participación' }).check();
+    }
     await page.getByRole('button', { name: 'Publicar' }).click();
     await expect(page.getByRole('heading', { name: entry.title })).toBeVisible();
   }
@@ -171,6 +189,33 @@ test('rotates Portal publications, saves both answers and retains participation 
   await yes.click();
   await expect(yes).toHaveAttribute('aria-pressed', 'true');
 
+  async function capturePortal(name: string, width: number) {
+    await student.mouse.move(0, 0);
+    const slide = carousel.getByRole('article');
+    // Wait for both the slide animation and the ResizeObserver height transition.
+    await expect.poll(() => slide.evaluate(el => {
+      const bounds = el.getBoundingClientRect();
+      const frame = el.parentElement!.getBoundingClientRect();
+      return Math.abs(bounds.left - frame.left) < 1
+        && Math.abs(bounds.top - frame.top) < 1
+        && Math.abs(bounds.bottom - frame.bottom) < 1;
+    })).toBe(true);
+    await carousel.screenshot({ path: testInfo.outputPath(`portal-${name}-${width}.png`), animations: 'disabled' });
+  }
+
+  for (const width of [320, 390, 430, 768, 1440]) {
+    await student.setViewportSize({ width, height: 844 });
+    await expect.poll(() => student.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await carousel.getByRole('button', { name: 'Ir a la publicación 1' }).click();
+    await expect(yes).toHaveAttribute('aria-pressed', 'true');
+    await capturePortal('evento', width);
+    await carousel.getByRole('button', { name: 'Ir a la publicación 2' }).click();
+    await expect(carousel.getByRole('heading', { name: announcements[1]!.title })).toBeVisible();
+    await capturePortal('aviso', width);
+  }
+  await student.setViewportSize({ width: 390, height: 844 });
+  await carousel.getByRole('button', { name: 'Ir a la publicación 1' }).click();
+
   await page.bringToFront();
   const eventCard = page.getByRole('article').filter({ has: page.getByRole('heading', { name: announcements[2]!.title }) });
   await eventCard.getByRole('button', { name: 'Ver participantes' }).click();
@@ -181,10 +226,21 @@ test('rotates Portal publications, saves both answers and retains participation 
   await student.reload();
   await expect(no).toHaveAttribute('aria-pressed', 'true');
 
+  const adminNotice = page.getByRole('article').filter({ has: page.getByRole('heading', { name: announcements[1]!.title }) });
   await page.bringToFront();
   await eventCard.getByRole('button', { name: 'Actualizar respuestas' }).click();
   await eventCard.getByRole('button', { name: 'No participan (1)' }).click();
   await expect(eventCard.getByText('Alumno Presencial')).toBeVisible();
+  await expect(eventCard.getByText(/^1 de \d+ alumnos? respondió$/)).toBeVisible();
+  for (const width of [320, 390, 430, 768, 1440]) {
+    await page.setViewportSize({ width, height: 1200 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await eventCard.evaluate(card => card.scrollIntoView({ block: 'center' }));
+    await eventCard.screenshot({ path: testInfo.outputPath(`admin-evento-${width}.png`) });
+    await adminNotice.evaluate(card => card.scrollIntoView({ block: 'center' }));
+    await adminNotice.screenshot({ path: testInfo.outputPath(`admin-aviso-${width}.png`) });
+  }
+  await eventCard.getByRole('button', { name: 'Más acciones' }).click();
   await eventCard.getByRole('button', { name: 'Retirar' }).click();
   await page.getByRole('button', { name: 'Confirmar retiro' }).click();
   await expect(page.getByText('Publicación retirada correctamente.')).toBeVisible();
@@ -206,6 +262,21 @@ test('rotates Portal publications, saves both answers and retains participation 
   await expect(online.getByText('Modalidad Online')).toBeVisible();
   await expect(online.getByRole('region', { name: 'Eventos y anuncios' })).toHaveCount(0);
   expect((await (await online.request.get('/api/portal/sala/announcements')).json()).data).toEqual([]);
+
+  const pending = Array.from({ length: 125 }, (_, index) => ({
+    personId: `synthetic-${index}`, firstName: 'Alumno', lastName: `ApellidoExtensoSinEspaciosParaValidarElContenido ${index + 1}`, respondedAt: null,
+  }));
+  await page.route('**/api/sala/announcements/*/responses', route => route.fulfill({ json: { data: {
+    participantsCount: 0, nonParticipantsCount: 0, pendingCount: pending.length, total: pending.length,
+    participants: [], nonParticipants: [], pending,
+  } } }));
+  await page.setViewportSize({ width: 320, height: 900 });
+  await eventCard.getByRole('button', { name: 'Actualizar respuestas' }).click();
+  await expect(eventCard.getByText('0 de 125 alumnos respondieron')).toBeVisible();
+  await eventCard.getByRole('button', { name: 'Sin responder (125)' }).click();
+  await expect(eventCard.getByRole('row')).toHaveCount(126);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await expect(eventCard.getByRole('row').last()).toContainText('125');
   await onlineContext.close();
   await context.close();
 });

@@ -66,18 +66,22 @@ it('shows active and historical publications with local dates, plaintext and rea
   rows = [{ ...active, description: '<b>Texto</b>\nSegunda línea' }, ...history];
   renderPage();
   expect(await screen.findByRole('heading', { name: 'Jornada de Sala' })).toBeVisible();
-  expect(screen.getByText('Evento: 19/12/2026 · 00:05 hs')).toBeVisible();
-  expect(screen.getByText('Visible hasta: 18/12/2026')).toBeVisible();
+  expect(screen.getByText('Fecha del evento')).toBeVisible();
+  expect(screen.getByText('19/12/2026 · 00:05 hs')).toBeVisible();
+  expect(screen.getByText('Visible hasta')).toBeVisible();
+  expect(screen.getByText('18/12/2026')).toBeVisible();
   expect(screen.getByText('Publicado el 04/12/2026 por Federico Prueba')).toBeVisible();
-  expect(screen.getByText('Solicita confirmación de participación')).toBeVisible();
+  expect(screen.getByText('Confirmación de participación')).toBeVisible();
+  expect(screen.getByText('Solicitada')).toBeVisible();
   expect(screen.getByText(/<b>Texto<\/b>/)).toHaveClass('whitespace-pre-wrap');
   expect(screen.queryByText('Horario anterior')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Historial' }));
   expect(screen.getByText('Vencida')).toBeVisible();
   expect(screen.getByText('Retirada')).toBeVisible();
-  expect(screen.getAllByRole('article').map(item => within(item).getByRole('heading').textContent)).toEqual(['Horario anterior', 'Encuentro retirado']);
+  expect(screen.getAllByRole('article').map(item => within(item).getByRole('heading', { level: 2 }).textContent)).toEqual(['Horario anterior', 'Encuentro retirado']);
   expect(screen.queryByRole('button', { name: 'Editar' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Retirar' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Más acciones' })).not.toBeInTheDocument();
 });
 
 it('publishes with confirmation off and refreshes the list', async () => {
@@ -98,7 +102,8 @@ it('publishes with confirmation off and refreshes the list', async () => {
   fireEvent.click(within(form).getByRole('button', { name: 'Publicar' }));
   expect(await screen.findByText('Publicación creada correctamente.')).toBeVisible();
   expect(screen.getByRole('heading', { name: 'Cierre de Sala' })).toBeVisible();
-  expect(screen.getByText('Anuncio informativo')).toBeVisible();
+  expect(screen.getByText('AVISO')).toBeVisible();
+  expect(screen.getByText('No solicitada')).toBeVisible();
   expect(form).not.toBeInTheDocument();
   expect(reads).toBe(2);
 });
@@ -133,10 +138,13 @@ it('only withdraws after confirmation and moves the item into history', async ()
     return HttpResponse.json({ data: withdrawn });
   }));
   renderPage();
-  fireEvent.click(await screen.findByRole('button', { name: 'Retirar' }));
+  const actions = await screen.findByRole('button', { name: 'Más acciones' });
+  fireEvent.click(actions);
+  fireEvent.click(screen.getByRole('button', { name: 'Retirar' }));
   expect(screen.getByText('¿Querés retirar esta publicación? Dejará de estar disponible para los alumnos.')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
   expect(writes).toBe(0);
+  fireEvent.click(actions);
   fireEvent.click(screen.getByRole('button', { name: 'Retirar' }));
   fireEvent.click(screen.getByRole('button', { name: 'Confirmar retiro' }));
   expect(await screen.findByText('Publicación retirada correctamente.')).toBeVisible();
@@ -232,12 +240,14 @@ it('fetches live and historical details on demand and switches between nominal g
   expect(within(info).queryByRole('button', { name: 'Ver participantes' })).not.toBeInTheDocument();
   fireEvent.click(view);
   expect(await screen.findByText('Mara Álvarez')).toBeVisible();
-  expect(screen.getByText('Total: 3 alumnos')).toBeVisible();
+  expect(screen.getByText('2 de 3 alumnos respondieron')).toBeVisible();
+  expect(screen.getByRole('columnheader', { name: 'Fecha de respuesta' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Participan (1)' })).toHaveAttribute('aria-pressed', 'true');
   fireEvent.click(screen.getByRole('button', { name: 'No participan (1)' }));
   expect(screen.getByText('Milo Díaz')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Sin responder (1)' }));
   expect(screen.getByText('Lina Acosta')).toBeVisible();
+  expect(screen.getAllByRole('columnheader').map(header => header.textContent)).toEqual(['Alumno']);
   expect(responseReads).toBe(1);
   fireEvent.click(screen.getByRole('button', { name: 'Historial' }));
   const historic = screen.getByRole('heading', { name: 'Encuentro retirado' }).closest('article')!;
