@@ -274,6 +274,116 @@ export interface TeamCredentialResetDto {
   temporaryPassword: string;
 }
 
+export interface SalaAnnouncementCreatorDto {
+  firstName: string;
+  lastName: string;
+}
+
+/**
+ * @nullable
+ */
+export type SalaAnnouncementResponseDtoCreatedBy = SalaAnnouncementCreatorDto | null;
+
+export type SalaAnnouncementResponseDtoStatus = typeof SalaAnnouncementResponseDtoStatus[keyof typeof SalaAnnouncementResponseDtoStatus];
+
+
+// eslint-disable-next-line @typescript-eslint/no-redeclare
+export const SalaAnnouncementResponseDtoStatus = {
+  ACTIVE: 'ACTIVE',
+  EXPIRED: 'EXPIRED',
+  WITHDRAWN: 'WITHDRAWN',
+} as const;
+
+export interface SalaAnnouncementResponseDto {
+  id: string;
+  /** @maxLength 120 */
+  title: string;
+  /** @maxLength 2000 */
+  description: string;
+  /** @nullable */
+  eventDate: string | null;
+  /** @nullable */
+  eventTime: string | null;
+  expiresOn: string;
+  requiresParticipation: boolean;
+  hasResponses: boolean;
+  /** @nullable */
+  createdBy: SalaAnnouncementResponseDtoCreatedBy;
+  createdAt: string;
+  updatedAt: string;
+  /** @nullable */
+  withdrawnAt: string | null;
+  status: SalaAnnouncementResponseDtoStatus;
+}
+
+export interface SalaAnnouncementListEnvelopeDto {
+  data: SalaAnnouncementResponseDto[];
+}
+
+export interface SalaAnnouncementParticipantDto {
+  personId: string;
+  firstName: string;
+  lastName: string;
+  /** @nullable */
+  respondedAt: string | null;
+}
+
+export interface SalaAnnouncementResponsesDto {
+  participantsCount: number;
+  nonParticipantsCount: number;
+  pendingCount: number;
+  total: number;
+  participants: SalaAnnouncementParticipantDto[];
+  nonParticipants: SalaAnnouncementParticipantDto[];
+  pending: SalaAnnouncementParticipantDto[];
+}
+
+export interface SalaAnnouncementResponsesEnvelopeDto {
+  data: SalaAnnouncementResponsesDto;
+}
+
+export interface SalaAnnouncementDto {
+  /**
+   * @minLength 1
+   * @maxLength 120
+   */
+  title: string;
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  description: string;
+  /** @nullable */
+  eventDate?: string | null;
+  /** @nullable */
+  eventTime?: string | null;
+  expiresOn: string;
+  requiresParticipation?: boolean;
+}
+
+export interface SalaAnnouncementEnvelopeDto {
+  data: SalaAnnouncementResponseDto;
+}
+
+export interface UpdateSalaAnnouncementDto {
+  /**
+   * @minLength 1
+   * @maxLength 120
+   */
+  title?: string;
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  description?: string;
+  /** @nullable */
+  eventDate?: string | null;
+  /** @nullable */
+  eventTime?: string | null;
+  expiresOn?: string;
+  requiresParticipation?: boolean;
+}
+
 export interface RegisterPaperHealthDeclarationDto {
   signedOn: string;
 }
@@ -1211,6 +1321,11 @@ export interface ExerciseDefinitionResponseDto {
   primaryMuscle: string | null;
   /** @nullable */
   description: string | null;
+  /**
+   * @maxLength 500
+   * @nullable
+   */
+  youtubeVideoUrl?: string | null;
   isActive: boolean;
 }
 
@@ -1338,6 +1453,21 @@ export interface TrainingRecordEnvelopeDto {
   data: TrainingRecordDetailDto;
 }
 
+export interface RoutineExerciseWeightsDto {
+  id: string;
+  exerciseName: string;
+  retired: boolean;
+  /**
+   * @minItems 4
+   * @maxItems 4
+   */
+  weights: (string | null)[];
+}
+
+export interface RoutineDayWeightsEnvelopeDto {
+  data: RoutineExerciseWeightsDto[];
+}
+
 export type SalaRoutineResponseDtoStatus = typeof SalaRoutineResponseDtoStatus[keyof typeof SalaRoutineResponseDtoStatus];
 
 
@@ -1422,6 +1552,11 @@ export interface ExerciseDefinitionDto {
    * @nullable
    */
   description?: string | null;
+  /**
+   * HTTPS YouTube video or Short. Null or blank clears the link.
+   * @nullable
+   */
+  youtubeVideoUrl?: string | null;
 }
 
 export interface ExerciseDefinitionEnvelopeDto {
@@ -2265,12 +2400,38 @@ export interface TrainingExerciseSnapshotDto {
   notes: string | null;
 }
 
+export interface TrainingRoutineExerciseDto {
+  /** @nullable */
+  blockPosition: number | null;
+  id: string;
+  exerciseDefinitionId: string;
+  exerciseName: string;
+  position: number;
+  /** @nullable */
+  series: string | null;
+  /** @nullable */
+  repetitions: string | null;
+  /** @nullable */
+  duration: string | null;
+  /** @nullable */
+  load: string | null;
+  /** @nullable */
+  rest: string | null;
+  /** @nullable */
+  notes: string | null;
+  /**
+   * Enlace explicativo actual del catálogo
+   * @nullable
+   */
+  youtubeVideoUrl?: string | null;
+}
+
 export interface TrainingRoutineDayDto {
   id: string;
   /** @nullable */
   name: string | null;
   position: number;
-  exercises: TrainingExerciseSnapshotDto[];
+  exercises: TrainingRoutineExerciseDto[];
 }
 
 export type TrainingRoutineVersionDtoStatus = typeof TrainingRoutineVersionDtoStatus[keyof typeof TrainingRoutineVersionDtoStatus];
@@ -2315,6 +2476,11 @@ export interface TrainingContextExerciseDto {
   rest: string | null;
   /** @nullable */
   notes: string | null;
+  /**
+   * Enlace explicativo actual del catálogo
+   * @nullable
+   */
+  youtubeVideoUrl?: string | null;
   /** @nullable */
   lastWeightKg: string | null;
 }
@@ -2348,6 +2514,31 @@ export interface TrainingContextDto {
 
 export interface TrainingContextEnvelopeDto {
   data: TrainingContextDto;
+}
+
+export interface RoutineWeightChangeDto {
+  /** Routine entry ID on creation; saved training entry ID on correction */
+  id: string;
+  /**
+   * Kilograms; null means no weight recorded. Up to 35 integer and 30 fractional digits.
+   * @nullable
+   */
+  weightKg: string | null;
+  /**
+   * @minimum 1
+   * @maximum 4
+   */
+  weekNumber: number;
+  /**
+   * Saved value when the slot was read
+   * @nullable
+   */
+  previousWeightKg: string | null;
+}
+
+export interface SaveRoutineWeightsDto {
+  /** @minItems 1 */
+  changes: RoutineWeightChangeDto[];
 }
 
 export interface TrainingWeightDto {
@@ -2391,6 +2582,34 @@ export interface CreateTrainingRecordDto {
 
 export interface CorrectTrainingRecordDto {
   exercises: TrainingWeightDto[];
+}
+
+export interface PortalSalaAnnouncementDto {
+  id: string;
+  /** @maxLength 120 */
+  title: string;
+  /** @maxLength 2000 */
+  description: string;
+  /** @nullable */
+  eventDate: string | null;
+  /** @nullable */
+  eventTime: string | null;
+  expiresOn: string;
+  requiresParticipation: boolean;
+  /** @nullable */
+  participates: boolean | null;
+}
+
+export interface PortalSalaAnnouncementListEnvelopeDto {
+  data: PortalSalaAnnouncementDto[];
+}
+
+export interface SavePortalSalaAnnouncementResponseDto {
+  participates: boolean;
+}
+
+export interface PortalSalaAnnouncementResponseEnvelopeDto {
+  data: SavePortalSalaAnnouncementResponseDto;
 }
 
 export interface ReservationsProfessionalDto {
@@ -3568,6 +3787,204 @@ export const resetTeamUserCredential = async (id: string, options?: RequestInit)
 
   const data: resetTeamUserCredentialResponse['data'] = body ? JSON.parse(body) : {}
   return { data, status: res.status, headers: res.headers } as resetTeamUserCredentialResponse
+}
+
+
+
+export type listSalaAnnouncementsResponse200 = {
+  data: SalaAnnouncementListEnvelopeDto
+  status: 200
+}
+
+export type listSalaAnnouncementsResponseSuccess = (listSalaAnnouncementsResponse200) & {
+  headers: Headers;
+};
+;
+
+export type listSalaAnnouncementsResponse = (listSalaAnnouncementsResponseSuccess)
+
+export const getListSalaAnnouncementsUrl = () => {
+
+
+
+
+  return `/api/sala/announcements`
+}
+
+export const listSalaAnnouncements = async ( options?: RequestInit): Promise<listSalaAnnouncementsResponse> => {
+
+  const res = await fetch(getListSalaAnnouncementsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+)
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: listSalaAnnouncementsResponse['data'] = body ? JSON.parse(body) : {}
+  return { data, status: res.status, headers: res.headers } as listSalaAnnouncementsResponse
+}
+
+
+
+export type createSalaAnnouncementResponse201 = {
+  data: SalaAnnouncementEnvelopeDto
+  status: 201
+}
+
+export type createSalaAnnouncementResponseSuccess = (createSalaAnnouncementResponse201) & {
+  headers: Headers;
+};
+;
+
+export type createSalaAnnouncementResponse = (createSalaAnnouncementResponseSuccess)
+
+export const getCreateSalaAnnouncementUrl = () => {
+
+
+
+
+  return `/api/sala/announcements`
+}
+
+export const createSalaAnnouncement = async (salaAnnouncementDto: SalaAnnouncementDto, options?: RequestInit): Promise<createSalaAnnouncementResponse> => {
+
+  const res = await fetch(getCreateSalaAnnouncementUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      salaAnnouncementDto,)
+  }
+)
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: createSalaAnnouncementResponse['data'] = body ? JSON.parse(body) : {}
+  return { data, status: res.status, headers: res.headers } as createSalaAnnouncementResponse
+}
+
+
+
+export type listSalaAnnouncementResponsesResponse200 = {
+  data: SalaAnnouncementResponsesEnvelopeDto
+  status: 200
+}
+
+export type listSalaAnnouncementResponsesResponseSuccess = (listSalaAnnouncementResponsesResponse200) & {
+  headers: Headers;
+};
+;
+
+export type listSalaAnnouncementResponsesResponse = (listSalaAnnouncementResponsesResponseSuccess)
+
+export const getListSalaAnnouncementResponsesUrl = (id: string,) => {
+
+
+
+
+  return `/api/sala/announcements/${id}/responses`
+}
+
+export const listSalaAnnouncementResponses = async (id: string, options?: RequestInit): Promise<listSalaAnnouncementResponsesResponse> => {
+
+  const res = await fetch(getListSalaAnnouncementResponsesUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+)
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: listSalaAnnouncementResponsesResponse['data'] = body ? JSON.parse(body) : {}
+  return { data, status: res.status, headers: res.headers } as listSalaAnnouncementResponsesResponse
+}
+
+
+
+export type updateSalaAnnouncementResponse200 = {
+  data: SalaAnnouncementEnvelopeDto
+  status: 200
+}
+
+export type updateSalaAnnouncementResponseSuccess = (updateSalaAnnouncementResponse200) & {
+  headers: Headers;
+};
+;
+
+export type updateSalaAnnouncementResponse = (updateSalaAnnouncementResponseSuccess)
+
+export const getUpdateSalaAnnouncementUrl = (id: string,) => {
+
+
+
+
+  return `/api/sala/announcements/${id}`
+}
+
+export const updateSalaAnnouncement = async (id: string,
+    updateSalaAnnouncementDto: UpdateSalaAnnouncementDto, options?: RequestInit): Promise<updateSalaAnnouncementResponse> => {
+
+  const res = await fetch(getUpdateSalaAnnouncementUrl(id),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      updateSalaAnnouncementDto,)
+  }
+)
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: updateSalaAnnouncementResponse['data'] = body ? JSON.parse(body) : {}
+  return { data, status: res.status, headers: res.headers } as updateSalaAnnouncementResponse
+}
+
+
+
+export type withdrawSalaAnnouncementResponse200 = {
+  data: SalaAnnouncementEnvelopeDto
+  status: 200
+}
+
+export type withdrawSalaAnnouncementResponseSuccess = (withdrawSalaAnnouncementResponse200) & {
+  headers: Headers;
+};
+;
+
+export type withdrawSalaAnnouncementResponse = (withdrawSalaAnnouncementResponseSuccess)
+
+export const getWithdrawSalaAnnouncementUrl = (id: string,) => {
+
+
+
+
+  return `/api/sala/announcements/${id}`
+}
+
+export const withdrawSalaAnnouncement = async (id: string, options?: RequestInit): Promise<withdrawSalaAnnouncementResponse> => {
+
+  const res = await fetch(getWithdrawSalaAnnouncementUrl(id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+)
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: withdrawSalaAnnouncementResponse['data'] = body ? JSON.parse(body) : {}
+  return { data, status: res.status, headers: res.headers } as withdrawSalaAnnouncementResponse
 }
 
 
@@ -5614,6 +6031,49 @@ export const getPersonTrainingRecord = async (personId: string,
 
 
 
+export type getPersonRoutineWeightsResponse200 = {
+  data: RoutineDayWeightsEnvelopeDto
+  status: 200
+}
+
+export type getPersonRoutineWeightsResponseSuccess = (getPersonRoutineWeightsResponse200) & {
+  headers: Headers;
+};
+;
+
+export type getPersonRoutineWeightsResponse = (getPersonRoutineWeightsResponseSuccess)
+
+export const getGetPersonRoutineWeightsUrl = (personId: string,
+    routineId: string,
+    dayId: string,) => {
+
+
+
+
+  return `/api/sala/people/${personId}/routines/${routineId}/days/${dayId}/weights`
+}
+
+export const getPersonRoutineWeights = async (personId: string,
+    routineId: string,
+    dayId: string, options?: RequestInit): Promise<getPersonRoutineWeightsResponse> => {
+
+  const res = await fetch(getGetPersonRoutineWeightsUrl(personId,routineId,dayId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+)
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: getPersonRoutineWeightsResponse['data'] = body ? JSON.parse(body) : {}
+  return { data, status: res.status, headers: res.headers } as getPersonRoutineWeightsResponse
+}
+
+
+
 export type listPersonSalaRoutinesResponse200 = {
   data: SalaRoutineListEnvelopeDto
   status: 200
@@ -5982,7 +6442,7 @@ export const createSalaExerciseDefinition = async (exerciseDefinitionDto: Exerci
 
 
 export type updateSalaExerciseDefinitionResponse200 = {
-  data: void
+  data: ExerciseDefinitionEnvelopeDto
   status: 200
 }
 
@@ -11046,6 +11506,90 @@ export const getPortalTrainingRecord = async (id: string, options?: RequestInit)
 
 
 
+export type getPortalRoutineWeightsResponse200 = {
+  data: RoutineDayWeightsEnvelopeDto
+  status: 200
+}
+
+export type getPortalRoutineWeightsResponseSuccess = (getPortalRoutineWeightsResponse200) & {
+  headers: Headers;
+};
+;
+
+export type getPortalRoutineWeightsResponse = (getPortalRoutineWeightsResponseSuccess)
+
+export const getGetPortalRoutineWeightsUrl = (routineId: string,
+    dayId: string,) => {
+
+
+
+
+  return `/api/portal/sala/routines/${routineId}/days/${dayId}/weights`
+}
+
+export const getPortalRoutineWeights = async (routineId: string,
+    dayId: string, options?: RequestInit): Promise<getPortalRoutineWeightsResponse> => {
+
+  const res = await fetch(getGetPortalRoutineWeightsUrl(routineId,dayId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+)
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: getPortalRoutineWeightsResponse['data'] = body ? JSON.parse(body) : {}
+  return { data, status: res.status, headers: res.headers } as getPortalRoutineWeightsResponse
+}
+
+
+
+export type savePortalRoutineWeightsResponse200 = {
+  data: RoutineDayWeightsEnvelopeDto
+  status: 200
+}
+
+export type savePortalRoutineWeightsResponseSuccess = (savePortalRoutineWeightsResponse200) & {
+  headers: Headers;
+};
+;
+
+export type savePortalRoutineWeightsResponse = (savePortalRoutineWeightsResponseSuccess)
+
+export const getSavePortalRoutineWeightsUrl = (routineId: string,
+    dayId: string,) => {
+
+
+
+
+  return `/api/portal/sala/routines/${routineId}/days/${dayId}/weights`
+}
+
+export const savePortalRoutineWeights = async (routineId: string,
+    dayId: string,
+    saveRoutineWeightsDto: SaveRoutineWeightsDto, options?: RequestInit): Promise<savePortalRoutineWeightsResponse> => {
+
+  const res = await fetch(getSavePortalRoutineWeightsUrl(routineId,dayId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      saveRoutineWeightsDto,)
+  }
+)
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: savePortalRoutineWeightsResponse['data'] = body ? JSON.parse(body) : {}
+  return { data, status: res.status, headers: res.headers } as savePortalRoutineWeightsResponse
+}
+
+
+
 export type savePortalMonthlyTrainingWeightsResponse200 = {
   data: TrainingRecordMonthEnvelopeDto
   status: 200
@@ -11123,6 +11667,86 @@ export const correctPortalTrainingRecord = async (id: string,
 
   const data: correctPortalTrainingRecordResponse['data'] = body ? JSON.parse(body) : {}
   return { data, status: res.status, headers: res.headers } as correctPortalTrainingRecordResponse
+}
+
+
+
+export type listPortalSalaAnnouncementsResponse200 = {
+  data: PortalSalaAnnouncementListEnvelopeDto
+  status: 200
+}
+
+export type listPortalSalaAnnouncementsResponseSuccess = (listPortalSalaAnnouncementsResponse200) & {
+  headers: Headers;
+};
+;
+
+export type listPortalSalaAnnouncementsResponse = (listPortalSalaAnnouncementsResponseSuccess)
+
+export const getListPortalSalaAnnouncementsUrl = () => {
+
+
+
+
+  return `/api/portal/sala/announcements`
+}
+
+export const listPortalSalaAnnouncements = async ( options?: RequestInit): Promise<listPortalSalaAnnouncementsResponse> => {
+
+  const res = await fetch(getListPortalSalaAnnouncementsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+)
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: listPortalSalaAnnouncementsResponse['data'] = body ? JSON.parse(body) : {}
+  return { data, status: res.status, headers: res.headers } as listPortalSalaAnnouncementsResponse
+}
+
+
+
+export type savePortalSalaAnnouncementResponseResponse200 = {
+  data: PortalSalaAnnouncementResponseEnvelopeDto
+  status: 200
+}
+
+export type savePortalSalaAnnouncementResponseResponseSuccess = (savePortalSalaAnnouncementResponseResponse200) & {
+  headers: Headers;
+};
+;
+
+export type savePortalSalaAnnouncementResponseResponse = (savePortalSalaAnnouncementResponseResponseSuccess)
+
+export const getSavePortalSalaAnnouncementResponseUrl = (id: string,) => {
+
+
+
+
+  return `/api/portal/sala/announcements/${id}/response`
+}
+
+export const savePortalSalaAnnouncementResponse = async (id: string,
+    savePortalSalaAnnouncementResponseDto: SavePortalSalaAnnouncementResponseDto, options?: RequestInit): Promise<savePortalSalaAnnouncementResponseResponse> => {
+
+  const res = await fetch(getSavePortalSalaAnnouncementResponseUrl(id),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      savePortalSalaAnnouncementResponseDto,)
+  }
+)
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: savePortalSalaAnnouncementResponseResponse['data'] = body ? JSON.parse(body) : {}
+  return { data, status: res.status, headers: res.headers } as savePortalSalaAnnouncementResponseResponse
 }
 
 

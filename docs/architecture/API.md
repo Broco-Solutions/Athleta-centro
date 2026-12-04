@@ -2480,6 +2480,76 @@ El contenido de rutinas y preestablecidas admite `blockPosition: 0` para la
 entrada en calor de cada día. El bloque va antes de los ejercicios regulares,
 que conservan las posiciones positivas o `null` de un día sin bloques.
 
+### Videos explicativos del catálogo de ejercicios
+
+`GET /api/sala/exercise-definitions` devuelve `youtubeVideoUrl` como enlace
+normalizado o `null`. `POST /api/sala/exercise-definitions` y
+`PATCH /api/sala/exercise-definitions/:id` aceptan el campo opcional y nullable.
+En la creación, omitirlo deja el enlace en `null`. En la edición, omitirlo
+conserva el enlace y enviar `null` o texto vacío lo quita.
+
+El backend valida el esquema HTTPS, el dominio permitido y el identificador
+de 11 caracteres. Guarda `https://www.youtube.com/watch?v=VIDEO_ID` para videos,
+Shorts y enlaces compartidos. La validación es local y rechaza los enlaces
+inválidos con HTTP 400. Los permisos vigentes son `SALA_ROUTINE_READ` para
+consultar y `SALA_ROUTINE_MANAGE` para escribir.
+
+### Eventos y anuncios
+
+| Método | Ruta | Operation ID |
+| --- | --- | --- |
+| GET | `/api/sala/announcements` | `listSalaAnnouncements` |
+| POST | `/api/sala/announcements` | `createSalaAnnouncement` |
+| PATCH | `/api/sala/announcements/:id` | `updateSalaAnnouncement` |
+| DELETE | `/api/sala/announcements/:id` | `withdrawSalaAnnouncement` |
+| GET | `/api/sala/announcements/:id/responses` | `listSalaAnnouncementResponses` |
+
+Las operaciones requieren `SALA_AGENDA_MANAGE`. Las mutaciones aplican los
+controles existentes de sesión, Origin y CSRF. POST publica inmediatamente y
+toma el creador de la sesión. La respuesta incluye solo su nombre y apellido
+cuando están disponibles. El cuerpo de creación requiere `title`, `description`
+y `expiresOn`. `eventDate` y `eventTime` son opcionales y la hora requiere
+fecha. `requiresParticipation` es false por defecto.
+
+GET devuelve `{ data: [...] }` con publicaciones vigentes e históricas en orden
+descendente de creación e identificador. El estado derivado es `ACTIVE`,
+`EXPIRED` o `WITHDRAWN`. Las fechas de calendario usan `YYYY-MM-DD` y la hora
+opcional usa `HH:mm`. PATCH conserva los campos omitidos y acepta null para
+quitar la fecha y la hora del evento. DELETE registra el retiro y devuelve la
+publicación en el envelope `{ data: {...} }`. Las mutaciones sobre publicaciones
+vencidas o retiradas devuelven 409 con `SALA_ANNOUNCEMENT_READ_ONLY`.
+
+El campo administrativo `hasResponses` indica si la confirmación está
+protegida. Desactivarla tras recibir una respuesta devuelve 409 con
+`SALA_ANNOUNCEMENT_HAS_RESPONSES`. El seguimiento está disponible para
+eventos vigentes, vencidos y retirados. Devuelve los grupos `participants`,
+`nonParticipants` y `pending` con sus contadores y `total`. Cada integrante
+incluye `personId`, `firstName`, `lastName` y `respondedAt`, que es null para
+pendientes. Los grupos se ordenan por apellido y nombre. Consultar el
+seguimiento de un anuncio informativo devuelve 409 con
+`SALA_ANNOUNCEMENT_PARTICIPATION_NOT_REQUESTED`.
+
+| Método | Ruta del Portal | Operation ID |
+| --- | --- | --- |
+| GET | `/api/portal/sala/announcements` | `listPortalSalaAnnouncements` |
+| PUT | `/api/portal/sala/announcements/:id/response` | `savePortalSalaAnnouncementResponse` |
+
+GET devuelve `{ data: [...] }` con el identificador, título, descripción,
+fecha y hora opcionales del evento, vencimiento y solicitud de confirmación.
+Incluye solamente la respuesta propia como `participates` (true, false o
+null). Para una sesión habilitada sin participación presencial activa
+devuelve una lista vacía. Las publicaciones vencen al finalizar el día
+indicado en Buenos Aires.
+
+PUT requiere sesión habilitada y `x-csrf-token`, acepta un único campo
+booleano `participates` y devuelve `{ data: { participates } }`. La identidad
+proviene de la sesión. Responder de nuevo actualiza la misma fila mientras el
+evento siga vigente. El endpoint devuelve 403
+`SALA_ANNOUNCEMENT_IN_PERSON_REQUIRED` sin participación presencial, 404
+`SALA_ANNOUNCEMENT_NOT_FOUND` si falta la publicación, y 409
+`SALA_ANNOUNCEMENT_READ_ONLY` o `SALA_ANNOUNCEMENT_PARTICIPATION_NOT_REQUESTED`
+si el evento cerró o es informativo, respectivamente.
+
 ## Clinic
 
 ```text
@@ -2539,6 +2609,13 @@ vigente cuando la Persona carece de participación presencial activa. En ese
 caso `validity` es `null` y las listas de turnos y reemplazos están vacías.
 La rutina, el registro de pesos y el historial se consultan con la sesión
 habitual del Portal y sus controles de PIN y declaración de salud.
+
+`GET /api/portal/sala/training-context` expone el `youtubeVideoUrl` actual del
+catálogo en los ejercicios de `routines` y de `routine` (campo opcional en
+OpenAPI, con valor `null` si el ejercicio no tiene video). En «Mi rutina», el
+alumno puede reproducir videos de YouTube y Shorts dentro del Portal y continuar
+cargando sus pesos al cerrar el reproductor. Los contratos de guardado de pesos
+e historial conservan sus campos.
 
 ---
 

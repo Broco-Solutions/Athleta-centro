@@ -57,7 +57,7 @@ describe('WorkspaceShell', () => {
   it.each([
     ['Personas', 'PEOPLE_READ', ['Personas']],
     ['Equipo', 'TEAM_READ', ['Equipo']],
-    ['Sala', 'SALA_AGENDA_MANAGE', ['Sala', 'Ingreso']],
+    ['Sala', 'SALA_AGENDA_MANAGE', ['Sala', 'Eventos y anuncios', 'Ingreso']],
     ['Rutinas', 'SALA_ROUTINE_MANAGE', ['Sala', 'Rutinas']],
     ['Reservas', 'SALA_RELATION_READ', ['Reservas']],
     ['Clínica', 'CLINIC_OPERATIONAL_READ', []],
@@ -178,14 +178,14 @@ it('hides Rutinas for users with only routine read permission', async () => {
   expect(screen.queryByRole('link', { name: 'Rutinas' })).not.toBeInTheDocument();
 });
 
-it('gives pure Professor Inicio, Agenda, Alumnos, Rutinas and independent Ingreso on desktop and mobile', async () => {
+it('gives pure Professor Inicio, Agenda, Alumnos, Rutinas, Eventos y anuncios and independent Ingreso on desktop and mobile', async () => {
   renderShell({ roles: ['PROFESSOR'], active: 'sala-students', permissions: ['PEOPLE_READ', 'PEOPLE_CREATE', 'SALA_RELATION_READ', 'SALA_PARTICIPATION_MANAGE', 'SALA_AGENDA_MANAGE', 'SALA_ROUTINE_READ', 'SALA_ROUTINE_MANAGE', 'SALA_PAYMENT_READ', 'SALA_PAYMENT_REGISTER'] });
   await screen.findByRole('link', { name: 'Alumnos' });
   fireEvent.click(screen.getByRole('button', { name: 'Abrir menú' }));
   for (const name of ['Navegación principal', 'Navegación móvil']) {
     const navigation = within(screen.getByRole('navigation', { name }));
-    expect(navigation.getAllByRole('link').map((link) => link.textContent)).toEqual(['Inicio', 'Agenda', 'Alumnos', 'Rutinas', 'Ingreso']);
-    expect(navigation.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/', '/sala', '/students', '/routines', '/sala/ingreso']);
+    expect(navigation.getAllByRole('link').map((link) => link.textContent)).toEqual(['Inicio', 'Agenda', 'Alumnos', 'Rutinas', 'Eventos y anuncios', 'Ingreso']);
+    expect(navigation.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/', '/sala', '/students', '/routines', '/sala/announcements', '/sala/ingreso']);
     expect(navigation.queryByRole('link', { name: 'Reservas' })).not.toBeInTheDocument();
     expect(navigation.getByRole('link', { name: 'Alumnos' })).toHaveAttribute('aria-current', 'page');
     expect(navigation.getByRole('link', { name: 'Ingreso' })).toHaveAttribute('href', '/sala/ingreso');
@@ -199,6 +199,17 @@ it('hides clinical navigation for PROFESSOR + KINESIOLOGIST while preserving Sal
   for (const name of ['Navegación principal', 'Navegación móvil']) expect(within(screen.getByRole('navigation', { name })).getAllByRole('link').map((link) => link.textContent)).toEqual(['Inicio', 'Personas', 'Sala', 'Rutinas']);
 });
 
+it('shows active Eventos y anuncios for a combined professor role on desktop and mobile', async () => {
+  renderShell({ roles: ['PROFESSOR', 'KINESIOLOGIST'], active: 'sala-announcements', permissions: ['SALA_AGENDA_MANAGE', 'SALA_ROUTINE_MANAGE'] });
+  await screen.findByRole('link', { name: 'Eventos y anuncios' });
+  fireEvent.click(screen.getByRole('button', { name: 'Abrir menú' }));
+  for (const name of ['Navegación principal', 'Navegación móvil']) {
+    const link = within(screen.getByRole('navigation', { name })).getByRole('link', { name: 'Eventos y anuncios' });
+    expect(link).toHaveAttribute('href', '/sala/announcements');
+    expect(link).toHaveAttribute('aria-current', 'page');
+  }
+});
+
 it.each([{ roles: ['GENERAL_ADMIN'] }, { roles: ['GENERAL_ADMIN', 'PROFESSOR'] }, { roles: ['GENERAL_ADMIN', 'KINESIOLOGIST'] }, { roles: ['ADMINISTRATIVE'] }, { roles: ['ADMINISTRATIVE', 'OSTEOPATH'] }])('uses administrative grouped navigation for roles %j on desktop and mobile', async ({ roles }) => {
   renderShell({ roles, permissions: ['PEOPLE_READ', 'PEOPLE_CREATE', 'PEOPLE_UPDATE_GENERAL', 'SALA_RELATION_READ', 'SALA_AGENDA_MANAGE', 'SALA_PARTICIPATION_MANAGE', 'SALA_SCHEDULE_MANAGE', 'SALA_ROUTINE_MANAGE', 'CLINIC_OPERATIONAL_READ', 'FINANCE_OPERATIONAL_READ', 'TEAM_READ'] });
   await screen.findByRole('link', { name: 'Inicio' });
@@ -210,6 +221,9 @@ it.each([{ roles: ['GENERAL_ADMIN'] }, { roles: ['GENERAL_ADMIN', 'PROFESSOR'] }
     for (const label of ['Clínica', 'Pacientes', 'Turnos', 'Personas']) expect(nav.queryByText(label)).not.toBeInTheDocument();
     expect(nav.getByRole('link', { name: 'Inicio' })).not.toHaveAttribute('aria-expanded');
     expect(nav.getByRole('link', { name: 'Agenda' })).toBeVisible();
+    expect(nav.getByRole('link', { name: 'Eventos y anuncios' })).toHaveAttribute('href', '/sala/announcements');
+    const labels = nav.getAllByRole('link').map(link => link.textContent);
+    expect(labels.slice(labels.indexOf('Rutinas'), labels.indexOf('Configuración') + 1)).toEqual(['Rutinas', 'Eventos y anuncios', 'Configuración']);
     expect(nav.queryByRole('link', { name: 'Reservas' })).not.toBeInTheDocument();
   }
   const desktop = within(screen.getByRole('navigation', { name: 'Navegación principal' }));

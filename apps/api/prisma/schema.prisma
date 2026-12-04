@@ -41,6 +41,7 @@ model InternalUser {
   sessions                       Session[]
   salaParticipations             SalaParticipation[]
   onlineStudents                 OnlineStudent[]
+  createdSalaAnnouncements       SalaAnnouncement[]
   createdSalaOccurrences         SalaOccurrence[]           @relation("SalaOccurrenceCreatedBy")
   modifiedSalaOccurrences        SalaOccurrence[]           @relation("SalaOccurrenceModifiedBy")
   physicalEvaluationsAsProfessor PhysicalEvaluation[]       @relation("PhysicalEvaluationProfessor")
@@ -223,6 +224,7 @@ model Person {
   portalCredential        PortalCredential?
   portalSessions          Session[]
   salaParticipations      SalaParticipation[]
+  salaAnnouncementResponses SalaAnnouncementResponse[]
   onlineStudents          OnlineStudent[]
   fixedBookings           FixedSalaBooking[]
   reservations            OneOffReservation[]
@@ -692,6 +694,7 @@ model ExerciseDefinition {
   name             String            @db.VarChar(120)
   primaryMuscle    String?           @map("primary_muscle") @db.VarChar(120)
   description      String?           @db.VarChar(500)
+  youtubeVideoUrl  String?           @map("youtube_video_url") @db.VarChar(500)
   requiresWeight   Boolean?          @map("requires_weight")
   isActive         Boolean           @default(true) @map("is_active")
   createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -778,8 +781,10 @@ model RoutineDay {
   name      String?           @db.VarChar(120)
   routine   Routine           @relation(fields: [routineId], references: [id], onDelete: Cascade)
   exercises RoutineExercise[]
+  weights   SalaRoutineWeight[]
 
   @@unique([routineId, position])
+  @@unique([id, routineId], map: "routine_days_id_routine_id_key")
   @@map("routine_days")
 }
 
@@ -1235,6 +1240,40 @@ model ExchangeRate {
   @@map("exchange_rates")
 }
 
+model SalaAnnouncement {
+  id                    String        @id @default(uuid()) @db.Uuid
+  title                 String        @db.VarChar(120)
+  description           String        @db.VarChar(2000)
+  eventDate             DateTime?     @map("event_date") @db.Date
+  eventTime             DateTime?     @map("event_time") @db.Time(0)
+  expiresOn             DateTime      @map("expires_on") @db.Date
+  requiresParticipation Boolean       @default(false) @map("requires_participation")
+  createdById           String?       @map("created_by_id") @db.Uuid
+  createdBy             InternalUser? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt             DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  withdrawnAt           DateTime?     @map("withdrawn_at") @db.Timestamptz(6)
+
+  responses             SalaAnnouncementResponse[]
+
+  @@index([createdById])
+  @@map("sala_announcements")
+}
+
+model SalaAnnouncementResponse {
+  announcementId String           @map("announcement_id") @db.Uuid
+  personId       String            @map("person_id") @db.Uuid
+  participates   Boolean
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  announcement  SalaAnnouncement  @relation(fields: [announcementId], references: [id], onDelete: Restrict)
+  person        Person            @relation(fields: [personId], references: [id], onDelete: Restrict)
+
+  @@id([announcementId, personId])
+  @@index([personId])
+  @@map("sala_announcement_responses")
+}
+
 model SalaScheduleException {
   id               String                    @id @default(uuid()) @db.Uuid
   scheduleSlotId   String                    @map("schedule_slot_id") @db.Uuid
@@ -1335,4 +1374,21 @@ model SalaTrainingRecordExercise {
   @@map("sala_training_record_exercises")
   /// Zero denotes the warm-up block.
   blockPosition Int? @map("block_position")
+}
+
+/// The occurrence ID and name are snapshots and outlive deletion from the prescription.
+model SalaRoutineWeight {
+  id                 String     @id @default(uuid()) @db.Uuid
+  routineId          String     @map("routine_id") @db.Uuid
+  routineDayId       String     @map("routine_day_id") @db.Uuid
+  routineExerciseId  String     @map("routine_exercise_id") @db.Uuid
+  exerciseName       String     @map("exercise_name") @db.VarChar(120)
+  weekNumber         Int        @map("week_number")
+  weightKg           Decimal?   @map("weight_kg") @db.Decimal(65, 30)
+  updatedAt          DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  day                RoutineDay @relation(fields: [routineDayId, routineId], references: [id, routineId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([routineId, routineDayId, routineExerciseId, weekNumber], map: "sala_routine_weights_slot_key")
+  @@index([routineDayId, routineId], map: "sala_routine_weights_day_idx")
+  @@map("sala_routine_weights")
 }

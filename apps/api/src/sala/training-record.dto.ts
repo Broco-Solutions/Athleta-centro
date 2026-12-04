@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiExtraModels, ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import { ArrayMinSize, ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsDateString, IsInt, IsOptional, IsUUID, Matches, Max, Min, ValidateNested } from 'class-validator';
 
@@ -30,6 +30,27 @@ export class SaveMonthlyTrainingWeightsDto {
   @ApiProperty({ type: () => [MonthlyTrainingWeekDto], minItems: 4, maxItems: 4 })
   @IsArray() @ArrayMinSize(4) @ArrayMaxSize(4) @ArrayUnique((week: MonthlyTrainingWeekDto) => week.weekNumber)
   @ValidateNested({ each: true }) @Type(() => MonthlyTrainingWeekDto) weeks!: MonthlyTrainingWeekDto[];
+}
+export class RoutineWeightChangeDto extends TrainingWeightDto {
+  @ApiProperty({ type: Number, minimum: 1, maximum: 4 }) @IsInt() @Min(1) @Max(4) weekNumber!: number;
+  @ApiProperty({ type: String, nullable: true, description: 'Saved value when the slot was read' })
+  @Transform(({ value }: { value: unknown }) => typeof value === 'string' ? value.trim().replace(',', '.') : value)
+  @IsOptional() @Matches(TRAINING_WEIGHT_PATTERN) previousWeightKg!: string | null;
+}
+export class SaveRoutineWeightsDto {
+  @ApiProperty({ type: () => [RoutineWeightChangeDto], minItems: 1 })
+  @IsArray() @ArrayMinSize(1) @ValidateNested({ each: true }) @Type(() => RoutineWeightChangeDto)
+  changes!: RoutineWeightChangeDto[];
+}
+export class RoutineExerciseWeightsDto {
+  @ApiProperty({ type: String, format: 'uuid' }) id!: string;
+  @ApiProperty({ type: String }) exerciseName!: string;
+  @ApiProperty({ type: Boolean }) retired!: boolean;
+  @ApiProperty({ type: 'array', items: { type: 'string', nullable: true }, minItems: 4, maxItems: 4 })
+  weights!: (string | null)[];
+}
+export class RoutineDayWeightsEnvelopeDto {
+  @ApiProperty({ type: () => [RoutineExerciseWeightsDto] }) data!: RoutineExerciseWeightsDto[];
 }
 export class TrainingMonthQueryDto {
   @ApiProperty({ type: String, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$', example: '2026-10' })
@@ -89,7 +110,12 @@ export class TrainingRecordListEnvelopeDto {
   @ApiProperty({ type: () => [TrainingRecordSummaryDto] }) data!: TrainingRecordSummaryDto[];
   @ApiProperty({ type: () => TrainingPageMetaDto }) meta!: TrainingPageMetaDto;
 }
-export class TrainingContextExerciseDto extends TrainingExerciseSnapshotDto {
+export class TrainingRoutineExerciseDto extends TrainingExerciseSnapshotDto {
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'Enlace explicativo actual del catálogo' })
+  youtubeVideoUrl?: string | null;
+}
+
+export class TrainingContextExerciseDto extends TrainingRoutineExerciseDto {
   @ApiProperty({ type: String, nullable: true }) lastWeightKg!: string | null;
 }
 export class TrainingContextDayDto {
@@ -108,7 +134,7 @@ export class TrainingRoutineDayDto {
   @ApiProperty({ type: String }) id!: string;
   @ApiProperty({ type: String, nullable: true }) name!: string | null;
   @ApiProperty({ type: Number }) position!: number;
-  @ApiProperty({ type: () => [TrainingExerciseSnapshotDto] }) exercises!: TrainingExerciseSnapshotDto[];
+  @ApiProperty({ type: () => [TrainingRoutineExerciseDto] }) exercises!: TrainingRoutineExerciseDto[];
 }
 export class TrainingRoutineVersionDto {
   @ApiProperty({ type: String }) id!: string;
@@ -125,4 +151,6 @@ export class TrainingContextDto {
   @ApiProperty({ type: String, format: 'date' }) today!: string;
   @ApiProperty({ type: () => TrainingContextRoutineDto, nullable: true }) routine!: TrainingContextRoutineDto | null;
 }
+// Keep the snapshot schema exported for existing generated-client consumers.
+@ApiExtraModels(TrainingExerciseSnapshotDto)
 export class TrainingContextEnvelopeDto { @ApiProperty({ type: () => TrainingContextDto }) data!: TrainingContextDto; }

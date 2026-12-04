@@ -842,6 +842,41 @@ es válido.
 
 ---
 
+## 43.1. SalaAnnouncement
+
+`SalaAnnouncement` (`sala_announcements`) almacena eventos y anuncios en una
+misma tabla. El título y la descripción admiten hasta 120 y 2000 caracteres.
+`event_date` y `expires_on` son fechas de calendario. `event_time` es opcional
+y una restricción exige `event_date` cuando se informa una hora.
+
+`created_at` registra la publicación inmediata. `created_by_id` referencia
+al usuario interno que publica y se pone en null si ese usuario se elimina.
+`requires_participation` es false por defecto. La fecha operativa de Buenos
+Aires y `withdrawn_at` determinan la vigencia al consultar. El retiro conserva
+la fila para el historial. La tabla no tiene relaciones con agenda, reservas
+o asistencias.
+
+## 43.2. SalaAnnouncementResponse
+
+`sala_announcement_responses` guarda una fila por publicación y persona. Su
+clave primaria compuesta es `(announcement_id, person_id)` y tiene un índice
+por persona. `participates` guarda la última intención informada. La ausencia
+de fila representa una respuesta pendiente. `created_at` y `updated_at` son
+timestamps UTC para la primera respuesta y la última escritura.
+
+Las dos claves foráneas usan `ON DELETE RESTRICT`. El retiro de una
+publicación o la baja de una participación conserva las respuestas. Las
+operaciones de responder, editar y retirar coordinan sus transacciones con un
+bloqueo sobre la misma publicación. Una publicación con respuestas conserva
+activada la confirmación de participación.
+
+El sistema calcula los pendientes al consultar a partir de las participaciones
+de Sala. El historial reconstruye esa población en la fecha operativa de
+vencimiento o retiro, según cuál haya ocurrido primero. Los cambios
+retroactivos de modalidad o fechas pueden afectar la reconstrucción.
+
+---
+
 ## 44. SalaScheduleException
 
 Representa excepciones concretas por fecha.
@@ -2505,3 +2540,16 @@ La migración `20261015120000_sala_optional_catalog_fields/migration.sql`
 `physical_test_definitions.type`, sin backfill ni modificación de registros.
 Las relaciones, nombres e índices únicos existentes se conservan; CAT-04
 permanece pendiente.
+
+### Videos explicativos del catálogo de ejercicios
+
+`ExerciseDefinition.youtubeVideoUrl` guarda un enlace opcional en
+`exercise_definitions.youtube_video_url` (`VARCHAR(500)`, nullable). Es la fuente
+de verdad para el catálogo y para «Mi rutina» en el Portal. La consulta del
+Portal lee el enlace actual por `exerciseDefinitionId`. Las rutinas y rutinas
+preestablecidas conservan sus referencias. Los registros de pesos y snapshots
+de entrenamiento se guardan independientemente del enlace.
+
+La migración `20261202161140_exercise_youtube_video` agrega únicamente esa
+columna. Los ejercicios existentes conservan sus datos y el enlace queda en
+`NULL`.

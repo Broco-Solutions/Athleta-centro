@@ -1,0 +1,105 @@
+.playback {
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--surface) 10%, var(--sidebar));
+  color: var(--sidebar-foreground);
+}
+
+.playback:hover {
+  background: color-mix(in srgb, var(--surface) 19%, var(--sidebar));
+  color: var(--sidebar-foreground);
+}
+
+.notice {
+  padding: 0.875rem;
+  border: 1px solid color-mix(in srgb, var(--accent-text) 36%, var(--surface));
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--primary) 10%, var(--surface));
+}
+
+.response {
+  width: 100%;
+  height: auto;
+  min-height: 2.75rem;
+  padding: 0.625rem 0.5rem;
+  border-radius: 0.625rem;
+  font-size: 0.9375rem;
+  white-space: normal;
+}
+
+.response[aria-pressed='false'] {
+  border-color: var(--muted-foreground);
+  background: var(--surface);
+}
+
+.response[aria-pressed='false']:hover:not(:disabled) {
+  background: var(--surface-muted);
+}
+
+.arrow,
+.position {
+  height: 2.75rem;
+  padding: 0;
+}
+
+.arrow {
+  width: 2.75rem;
+  flex-shrink: 0;
+  color: var(--foreground);
+}
+
+.arrow:hover,
+.position:hover {
+  background: var(--border);
+}
+
+.position {
+  min-width: 1.5rem;
+}
+
+.indicator {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted-foreground) 58%, var(--surface));
+}
+
+.position[aria-current='true'] {
+  min-width: 1.75rem;
+}
+
+.position[aria-current='true'] .indicator {
+  width: 1.25rem;
+  background: var(--foreground);
+}
+
+.slide[data-slide-motion] {
+  --slide-offset: 100%;
+  animation: enter 240ms ease-out both;
+}
+
+.slide[data-slide-motion='enter-previous'],
+.slide[data-slide-motion='exit-next'] {
+  --slide-offset: -100%;
+}
+
+.slide[data-slide-motion^='exit'] {
+  animation-name: exit;
+}
+
+@keyframes enter {
+  from { transform: translateX(var(--slide-offset)); }
+  to { transform: translateX(0); }
+}
+
+@keyframes exit {
+  from { transform: translateX(0); }
+  to { transform: translateX(var(--slide-offset)); visibility: hidden; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slide[data-slide-motion] { animation: none; }
+  .slide[data-slide-motion^='exit'] { visibility: hidden; }
+}

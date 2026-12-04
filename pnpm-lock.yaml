@@ -141,6 +141,9 @@ importers:
       '@athleta/api-client':
         specifier: workspace:*
         version: link:../../packages/api-client
+      '@athleta/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@athleta/ui':
         specifier: workspace:*
         version: link:../../packages/ui

@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 
 type Fixture = { personId: string; professorId: string; planId: string; exerciseId: string; exerciseName: string; dni: string; email: string };
-function fixture(variant?: 'history' | 'grouped' | 'online'): Fixture {
+function fixture(variant?: 'history' | 'grouped' | 'online' | 'legacy' | 'video'): Fixture {
   return JSON.parse(execFileSync('pnpm', ['--filter', '@athleta/api', 'exec', 'tsx', 'scripts/training-record-e2e-fixture.ts', ...(variant ? [variant] : [])], { cwd: '../..', encoding: 'utf8' }).trim()) as Fixture;
 }
 function cleanup(f: Fixture) {
@@ -21,8 +21,98 @@ async function capture(page: Page, state: string) {
   }
 }
 
-test('monthly Portal save, repeated correction, retrospective months and read-only Management', async ({ page, browser }) => {
-  test.setTimeout(180000); const f = fixture();
+test('plays a routine Short in a responsive modal and keeps the unsaved weekly weights', async ({ page }) => {
+  test.setTimeout(90_000);
+  const f = fixture('video');
+  try {
+    const playerUrl = 'https://www.youtube-nocookie.com/embed/Ab_cD-12345';
+    const videoRequests: string[] = [];
+    const saves: string[] = [];
+    const confirmations: string[] = [];
+    await page.route('https://www.youtube-nocookie.com/**', route => {
+      videoRequests.push(route.request().url());
+      return route.fulfill({
+        contentType: 'text/html',
+        body: '<body style="margin:0;min-height:100vh;background:#171717;color:white;display:grid;place-items:center"><button type="button" onclick="this.textContent = \'Pausar\'">Reproducir</button></body>',
+      });
+    });
+    page.on('request', req => { if (req.method() === 'PUT' && req.url().endsWith('/weights')) saves.push(req.url()); });
+    page.on('dialog', async dialog => { confirmations.push(dialog.message()); await dialog.dismiss(); });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await login(page, f);
+
+    const trigger = page.getByRole('button', { name: `Ver video de ${f.exerciseName}`, exact: true }).first();
+    const cards = page.locator('button[aria-expanded][aria-controls]');
+    const player = page.locator(`iframe[src="${playerUrl}"]`);
+    const dialog = page.getByRole('dialog', { name: f.exerciseName });
+    const closeIcon = dialog.getByRole('button', { name: 'Cerrar reproductor' });
+    const closeButton = dialog.getByRole('button', { name: 'Cerrar video', exact: true });
+    await expect(cards.first()).toHaveAttribute('aria-expanded', 'false');
+    await expect(trigger).toBeVisible();
+    await expect(player).toHaveCount(0);
+    expect(videoRequests).toEqual([]);
+    await cards.first().click();
+    await page.getByRole('textbox').nth(0).fill('50');
+    await page.getByRole('textbox').nth(1).fill('55');
+    await trigger.scrollIntoViewIfNeeded();
+    await trigger.focus();
+    const scrollPosition = await page.evaluate(() => window.scrollY);
+    await trigger.press('Enter');
+    await expect(dialog).toBeVisible();
+    await expect(closeIcon).toBeFocused();
+    await expect(page.locator('iframe')).toHaveCount(1);
+    const play = page.frameLocator(`iframe[src="${playerUrl}"]`).getByRole('button', { name: 'Reproducir' });
+    await play.click();
+    await expect(page.frameLocator(`iframe[src="${playerUrl}"]`).getByRole('button', { name: 'Pausar' })).toBeVisible();
+    expect(videoRequests).toEqual([playerUrl]);
+    expect(saves).toEqual([]);
+    const beforeClose = await page.evaluate(() => window.scrollY);
+    expect(beforeClose).toBe(scrollPosition);
+    await closeIcon.focus();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(player).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    expect(await page.evaluate(() => window.scrollY)).toBe(scrollPosition);
+
+    for (const [width, height] of [[320, 568], [390, 844], [430, 932], [768, 1024], [1440, 900], [568, 320]] as const) {
+      await page.setViewportSize({ width, height });
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await trigger.click();
+      await expect(closeIcon).toBeInViewport({ ratio: 1 });
+      await expect(closeButton).toBeInViewport({ ratio: 1 });
+      await expect(player).toBeInViewport({ ratio: 1 });
+      const bounds = (await player.boundingBox())!;
+      expect(bounds.width / bounds.height).toBeCloseTo(9 / 16, 2);
+      expect(bounds.x).toBeGreaterThanOrEqual(0);
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
+      if (width > height && height <= 520) expect(bounds.height).toBeGreaterThan(height * 0.7);
+      expect(await dialog.evaluate(element => element.scrollHeight <= element.clientHeight)).toBe(true);
+      // The bottom navigation is behind the modal even where the dialog panel itself ends.
+      expect(await dialog.evaluate(element => element.contains(document.elementFromPoint(innerWidth / 2, innerHeight - 4)))).toBe(true);
+      await page.screenshot({ path: `/tmp/athleta-exercise-video-${width}x${height}.png` });
+      await closeButton.click();
+      await expect(player).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+    }
+    await expect(cards.first()).toHaveAttribute('aria-expanded', 'true');
+    await expect(cards.last()).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByRole('textbox').nth(0)).toHaveValue('50');
+    await expect(page.getByRole('textbox').nth(1)).toHaveValue('55');
+    expect(confirmations).toEqual([]);
+    expect(saves).toEqual([]);
+    await page.getByRole('button', { name: 'Guardar pesos', exact: true }).click();
+    await expect(page.getByText('Pesos guardados correctamente.')).toBeVisible();
+    expect(saves).toHaveLength(1);
+    await page.reload();
+    await cards.first().click();
+    await expect(page.getByRole('textbox').nth(0)).toHaveValue('50');
+    await expect(page.getByRole('textbox').nth(1)).toHaveValue('55');
+  } finally { cleanup(f); }
+});
+
+test('routine weights persist after sign-in and across months, with separate historical corrections and Management reads', async ({ page, browser }) => {
+  test.setTimeout(180000); const f = fixture('legacy');
   try {
     await page.setViewportSize({ width: 390, height: 844 }); await login(page, f);
     const cards = page.locator('button[aria-expanded][aria-controls]');
@@ -35,7 +125,7 @@ test('monthly Portal save, repeated correction, retrospective months and read-on
     await page.getByRole('textbox').nth(1).fill('42,5'); await page.getByRole('textbox').nth(3).fill('0');
     await cards.last().click(); await page.getByRole('textbox').nth(4).fill('60');
     page.once('dialog', dialog => dialog.dismiss()); await page.getByRole('button', { name: 'Mes anterior', exact: true }).click(); await expect(page.getByRole('textbox').nth(1)).toHaveValue('42,5');
-    const requests: string[] = []; page.on('request', req => { if (req.method() === 'PUT' && req.url().endsWith('/training-records/monthly')) requests.push(req.url()); });
+    const requests: string[] = []; page.on('request', req => { if (req.method() === 'PUT' && req.url().endsWith('/weights')) requests.push(req.url()); });
     const save = page.getByRole('button', { name: 'Guardar pesos', exact: true }); await expect(save).toHaveCount(1);
     await expect(save).toBeInViewport();
     const days = page.getByRole('navigation', { name: 'Días de la rutina' }); await expect(days).toBeInViewport();
@@ -50,12 +140,15 @@ test('monthly Portal save, repeated correction, retrospective months and read-on
     await save.click(); await expect(page.getByText('Pesos guardados correctamente.')).toBeVisible(); expect(requests).toHaveLength(1);
     await expect(cards.first()).toHaveAttribute('aria-expanded', 'true'); await expect(page.getByRole('textbox').nth(1)).toHaveValue('42,5');
     await capture(page, 'saved-weights');
-    await page.reload(); await cards.first().click(); await expect(page.getByRole('textbox').nth(1)).toHaveValue('42,5');
+    await page.getByRole('button', { name: 'Cerrar sesión', exact: true }).click();
+    await expect(page).toHaveURL('/portal/login');
+    await login(page, f);
+    await cards.first().click(); await expect(page.getByRole('textbox').nth(1)).toHaveValue('42,5');
     await page.getByRole('textbox').nth(1).fill('47,5'); await page.getByRole('button', { name: 'Guardar pesos', exact: true }).click(); await expect(page.getByText('Pesos guardados correctamente.')).toBeVisible();
-    await page.getByRole('button', { name: 'Mes siguiente', exact: true }).click(); await cards.first().click(); await expect(page.getByRole('textbox').nth(1)).toHaveValue('');
+    await page.getByRole('button', { name: 'Mes siguiente', exact: true }).click(); await cards.first().click(); await expect(page.getByRole('textbox').nth(1)).toHaveValue('47,5');
     await page.getByRole('button', { name: 'Mes anterior', exact: true }).click(); await cards.first().click(); await expect(page.getByRole('textbox').nth(1)).toHaveValue('47,5');
     await page.getByRole('button', { name: 'Mes anterior', exact: true }).click(); await expect(page.getByText('Carga de historial anterior')).toBeVisible(); await cards.first().click();
-    await page.getByRole('textbox').first().fill('27,5'); await page.getByRole('button', { name: 'Guardar pesos', exact: true }).click(); await expect(page.getByText('Pesos guardados correctamente.')).toBeVisible();
+    await expect(page.getByRole('textbox').nth(1)).toHaveValue('47,5');
     await page.getByRole('link', { name: 'Mis entrenamientos', exact: true }).click(); await page.getByRole('button', { name: /Ver detalle del/ }).first().click(); await page.getByRole('link', { name: 'Editar registro' }).click();
     await expect(page.getByRole('heading', { name: 'Editar registro', exact: true })).toBeVisible(); await expect(page.locator('p.font-medium').filter({ hasText: /Semana \d — Fuerza/ })).toBeVisible(); await expect(page.getByLabel(/Peso utilizado/).first()).toHaveValue('27,5');
     await page.getByLabel(/Peso utilizado/).first().fill('28,5'); await page.getByRole('button', { name: 'Guardar corrección' }).click(); await expect(page.getByText('Entrenamiento guardado correctamente.')).toBeVisible();
@@ -76,32 +169,51 @@ test('monthly Portal save, repeated correction, retrospective months and read-on
       // Same-day replaced routine is absent from the Portal day bar; saved weights stay in history.
       await page.goto('/portal/sala/rutina'); await expect(page.getByRole('heading', { name: 'Rutina 2 · Período vigente' })).toBeVisible(); await expect(page.getByRole('region', { name: 'Períodos de rutina' })).toHaveCount(0);
       await expect(page.getByRole('navigation', { name: 'Días de la rutina' }).getByRole('button')).toHaveCount(2);
+      await page.getByRole('link', { name: 'Mis entrenamientos', exact: true }).click();
+      await page.getByRole('button', { name: 'Pesos por rutina', exact: true }).click();
+      await page.getByLabel('Rutina', { exact: true }).selectOption({ label: 'Rutina 1' });
+      await expect(page.getByText('47,5 kg', { exact: true })).toBeVisible();
     } finally { await staff.close(); }
   } finally { cleanup(f); }
 });
 
-test('two periods have separate days and monthly slots, and select the routine for the backend date', async ({ page }) => {
+test('two December routines show their own slots and the selector follows the operational date', async ({ page }) => {
   test.setTimeout(180000); const f = fixture('history');
   try {
+    const setOperationalDate = (today: string) => page.route('**/api/portal/sala/training-context*', async route => {
+      const response = await route.fetch();
+      const json = await response.json(); json.data.today = today;
+      await route.fulfill({ response, json });
+    });
+    await setOperationalDate('2026-12-02');
     await login(page, f);
-    await page.getByRole('button', { name: 'Mes anterior', exact: true }).click();
-    const periods = page.getByRole('region', { name: 'Períodos de rutina' }); await expect(periods.getByRole('button')).toHaveCount(2);
+    const periods = page.getByRole('region', { name: 'Períodos de rutina' });
+    await expect(periods.getByRole('button')).toHaveCount(2);
     await expect(page.getByRole('heading', { name: 'Versión 2', exact: true })).toBeVisible();
+    const card = page.locator('button[aria-expanded][aria-controls]').first();
+    await card.click(); await expect(page.getByRole('textbox')).toHaveCount(4);
+    await expect(page.getByRole('textbox').nth(3)).toHaveValue('35');
     await capture(page, 'two-periods-latest');
-    const cards = page.locator('button[aria-expanded][aria-controls]'); await cards.first().click(); await expect(page.getByRole('textbox')).toHaveCount(4); await page.getByRole('textbox').nth(3).fill('35'); await page.getByRole('button', { name: 'Guardar pesos', exact: true }).click(); await expect(page.getByText('Pesos guardados correctamente.')).toBeVisible();
-    await periods.getByRole('button', { name: /Rutina 1$/ }).click();
-    const days = page.getByRole('navigation', { name: 'Días de la rutina' }); await expect(days.getByRole('button')).toHaveCount(2); await expect(days).not.toContainText('Versión 2');
-    await cards.first().click(); await expect(page.getByRole('textbox')).toHaveCount(4); await expect(page.getByRole('textbox').nth(3)).toHaveValue('');
-    await page.getByRole('textbox').nth(3).fill('25'); await page.getByRole('button', { name: 'Guardar pesos', exact: true }).click(); await expect(page.getByText('Pesos guardados correctamente.')).toBeVisible(); await capture(page, 'two-periods-historical-manual');
-    await periods.getByRole('button', { name: /Rutina 2$/ }).click(); await cards.first().click(); await expect(page.getByRole('textbox').nth(3)).toHaveValue('35');
-    for (const [today, heading] of [['2026-10-03', 'Fuerza'], ['2026-10-16', 'Versión 2']]) {
-      await page.route('**/api/portal/sala/training-context*', async route => { const response = await route.fetch(); const body = await response.json(); body.data.today = today; await route.fulfill({ response, json: body }); });
-      await page.reload(); await expect(page.getByRole('heading', { name: heading!, exact: true })).toBeVisible(); await capture(page, `automatic-${today}`); await page.unroute('**/api/portal/sala/training-context*');
+    await periods.getByRole('button', { name: /Rutina 3$/ }).click();
+    const days = page.getByRole('navigation', { name: 'Días de la rutina' });
+    await expect(days.getByRole('button')).toHaveCount(1);
+    await expect(days).not.toContainText('Versión 2');
+    await card.click(); await expect(page.getByRole('textbox')).toHaveCount(4);
+    await expect(page.getByRole('textbox').nth(3)).toHaveValue('25');
+    await capture(page, 'two-periods-historical-manual');
+    await periods.getByRole('button', { name: /Rutina 2$/ }).click();
+    await card.click(); await expect(page.getByRole('textbox').nth(3)).toHaveValue('35');
+    await page.unroute('**/api/portal/sala/training-context*');
+    for (const [today, heading] of [['2026-11-03', 'Fuerza'], ['2026-12-16', 'Versión 3']]) {
+      await setOperationalDate(today!);
+      await page.reload(); await expect(page.getByRole('heading', { name: heading!, exact: true })).toBeVisible();
+      await capture(page, `automatic-${today}`);
+      await page.unroute('**/api/portal/sala/training-context*');
     }
   } finally { cleanup(f); }
 });
 
-test('edits a grouped current routine with a future routine and preserves monthly weights', async ({ page, browser }) => {
+test('edits a grouped current routine with a future routine and preserves routine weights', async ({ page, browser }) => {
   test.setTimeout(180000);
   const f = fixture('grouped');
   const staff = await browser.newContext();
@@ -202,7 +314,7 @@ test('a professor enrolls a private online student and the student saves Portal 
     await teacher.getByRole('button', { name: 'Mis alumnos' }).click();
     const row = teacher.getByRole('row').filter({ hasText: f.dni });
     await expect(row.getByText('Online', { exact: true })).toBeVisible();
-    await expect(row.getByRole('link', { name: 'Ver ficha' })).toHaveAttribute('href', `/sala/people/${f.personId}?modality=online`);
+    await expect(row.getByRole('link', { name: 'Ver ficha' })).toHaveAttribute('href', `/sala/people/${f.personId}?modality=online&from=students`);
     await expect(row.getByRole('link', { name: /renovación|pagos/i })).toHaveCount(0);
     await capture(teacher, 'private-online-students');
     await row.getByRole('link', { name: 'Ver ficha' }).click();
@@ -326,7 +438,7 @@ test('keeps Portal weights when applying a shared warm-up and correcting the stu
     await modality.getByLabel('Nueva modalidad').selectOption('IN_PERSON');
     await modality.getByLabel('Plan presencial').selectOption(f.planId);
     await modality.getByRole('button', { name: 'Confirmar cambio' }).click();
-    await expect(teacher.getByText('Participación activa')).toBeVisible();
+    await expect(teacher.getByText('Participación activa', { exact: true })).toBeVisible();
     await page.reload();
     await exerciseCards.nth(1).click();
     await expect(page.getByRole('textbox').first()).toHaveValue('38');

@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@athleta/ui';
 import type { UpdateActiveRoutineExercisesDto, UpdateScheduledRoutineDto, ReplaceRoutineDto } from '@athleta/api-client';
 import { ActiveRoutineExercisesEditor, activeRoutineDraft, activeDraftToInput, type ActiveDayDraft, RoutineDaysEditor, RoutineContentSummary, copyRoutineDays, routineDaysToDraft, draftToRoutineDays, newDay, errorMessage, type EditingDay, type RoutineDay, type ExerciseDefinition, type MovementPattern, type RoutineTemplate } from './routine-editor';
-import { MonthlyRoutineHistory, TrainingRecordHistory } from './training-record-history';
+import { MonthlyRoutineHistory, RoutineDayWeightHistory, TrainingRecordHistory } from './training-record-history';
 import type { TrainingHistoryApi } from './training-record-api';
 export type { ExerciseDefinition, RoutineDay, RoutineExercise, RoutineTemplate } from './routine-editor';
 
@@ -146,6 +146,7 @@ export function RoutinePanel({ printPerson, printParticipations, personName, per
 
 function RoutineSummary({ actions, printPerson, printParticipations, personName, routine, training, definitions, onReuse, reusing }: { actions?: React.ReactNode; printPerson?: PrintPerson | undefined; printParticipations?: PrintParticipation[] | undefined; training: TrainingHistoryApi; personName: string; routine: Routine; definitions: ExerciseDefinition[]; onReuse?: (() => void) | undefined; reusing: boolean }): React.JSX.Element {
   const [showWeights, setShowWeights] = useState(false);
+  const routineWeights = training.routineWeights;
   const dateLabel = (value: string) => value.split('-').reverse().join('/');
   const lastDay = routine.effectiveUntil ? new Date(`${routine.effectiveUntil}T00:00:00Z`) : null;
   lastDay?.setUTCDate(lastDay.getUTCDate() - 1);
@@ -156,6 +157,13 @@ function RoutineSummary({ actions, printPerson, printParticipations, personName,
     <details className="mt-3"><summary className="min-h-11 cursor-pointer content-center text-sm font-medium">Ver ejercicios</summary><RoutineContentSummary days={routine.days} definitions={definitions}/></details>
     <Button variant="secondary" aria-expanded={showWeights} onClick={() => setShowWeights(!showWeights)}>Ver pesos</Button>
     {actions}
-    {showWeights ? <MonthlyRoutineHistory routine={routine} api={training}/> : null}
+    {showWeights ? <div className="mt-4 space-y-3">
+      {routineWeights ? <section aria-label="Pesos de la rutina">
+        {routine.days.map(({ id, name, position }) => id ? <RoutineDayWeightHistory key={id} routineId={routine.id}
+          day={{ id, name: name ?? null, position }} api={routineWeights}
+          queryKey={['sala-training-records', routine.personId, 'routine-weights', routine.id, id]}/> : null)}
+      </section> : null}
+      {training.month ? <MonthlyRoutineHistory routine={routine} api={training}/> : null}
+    </div> : null}
   </article>;
 }

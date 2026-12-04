@@ -1,3 +1,5 @@
+import type { PortalSalaAnnouncementDto, SalaAnnouncementParticipantDto, SalaAnnouncementResponsesDto, SalaAnnouncementDto, SalaAnnouncementResponseDto, UpdateSalaAnnouncementDto } from './sala.dto';
+import { extractYouTubeVideoId, YOUTUBE_VIDEO_URL_ERROR } from '@athleta/contracts/youtube-video';
 import type { InternalActor } from '../auth/permissions.guard';
 import { personNotFound, supervisesOnlineStudents, visibleOnlineStudents } from '../people/online-student-access';
 import type { ChangeStudentModalityDto, OnlineStudentEnrollmentDto } from './sala.dto';
@@ -11,6 +13,17 @@ import { PeopleService } from '../people/people.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { FinanceCatalogService } from '../finance/finance.service';
 import type { ReassignFixedOccurrenceDto, SalaStudentListItemDto, SalaDashboardDto, SalaDashboardPersonDto, JoinSpontaneousSalaDto, CreateSpontaneousSalaStudentDto, SalaPaymentDto, CreateSalaStudentDto, ChangeFixedBookingDto, ExerciseDefinitionDto, FixedBookingDto, OneOffReservationDto, OccurrenceReferenceDto, CheckInByDniDto, CorrectPhysicalEvaluationDto, PhysicalTestResultDto, PhysicalEvaluationDto, PhysicalTestDefinitionDto, PlanDto, RoutineTemplateDto, RoutineDayDto, ReplaceRoutineDto, ReplaceScheduleSlotDto, ReplaceWeeklyScheduleDto, SalaServiceTypeDto, ScheduleExceptionDto, ScheduleSlotDto, SpontaneousOccurrenceDto, UpdateSalaConfigurationDto } from './sala.dto';
+const announcementInclude = {
+  createdBy: { select: { firstName: true, lastName: true } },
+  _count: { select: { responses: true } },
+} satisfies Prisma.SalaAnnouncementInclude;
+type AnnouncementWithCreator = Prisma.SalaAnnouncementGetPayload<{ include: typeof announcementInclude }>;
+
+const inPersonPlan = { isOnline: false };
+const activeInPerson = { endDate: null, plan: inPersonPlan } satisfies Prisma.SalaParticipationWhereInput;
+const participantName = { id: true, firstName: true, lastName: true } satisfies Prisma.PersonSelect;
+const participantCollator = new Intl.Collator('es-AR');
+
 const paymentActorSelect = { id: true, firstName: true, lastName: true } satisfies Prisma.InternalUserSelect;
 const paymentResponseInclude = {
   paymentMethod: true,
@@ -36,6 +49,229 @@ type PlanWithServices = Prisma.SalaPlanGetPayload<{ include: typeof planServices
 @Injectable()
 export class SalaService {
   constructor(private readonly prisma: PrismaService, private readonly financeCatalog: FinanceCatalogService, private readonly people: PeopleService, private readonly health: HealthDeclarationService, private readonly training: TrainingRecordService) {}
+
+  async listAnnouncements() {
+    const announcements = await this.prisma.salaAnnouncement.findMany({
+      include: announcementInclude,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+    const today = this.todayOperational();
+    return announcements.map(announcement => this.announcementResponse(announcement, today));
+  }
+
+  activeInPersonMembership(personId: string, client: Prisma.TransactionClient = this.prisma) {
+    return client.salaParticipation.findFirst({ where: { personId, ...activeInPerson }, select: { id: true } });
+  }
+
+  async listPortalAnnouncements(personId: string): Promise<PortalSalaAnnouncementDto[]> {
+    const announcements = await this.prisma.salaAnnouncement.findMany({
+      where: { withdrawnAt: null, expiresOn: { gte: this.date(this.todayOperational()) } },
+      select: {
+        id: true, title: true, description: true, eventDate: true, eventTime: true, expiresOn: true,
+        requiresParticipation: true,
+        responses: { where: { personId }, select: { participates: true } },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+    return announcements.map(({ id, title, description, eventDate, eventTime, expiresOn, requiresParticipation, responses }) => ({
+      id, title, description, requiresParticipation,
+      eventDate: eventDate?.toISOString().slice(0, 10) ?? null,
+      eventTime: eventTime?.toISOString().slice(11, 16) ?? null,
+      expiresOn: expiresOn.toISOString().slice(0, 10),
+      participates: requiresParticipation ? responses[0]?.participates ?? null : null,
+    }));
+  }
+
+  async savePortalAnnouncementResponse(id: string, personId: string, participates: boolean) {
+    return this.prisma.$transaction(async tx => {
+      const membership = await this.activeInPersonMembership(personId, tx);
+      if (membership) await this.lockParticipations(tx, [membership.id]);
+      if (!membership || !(await tx.salaParticipation.findUnique({
+        where: { id: membership.id, personId, ...activeInPerson }, select: { id: true },
+      }))) {
+        throw new ForbiddenException({ code: 'SALA_ANNOUNCEMENT_IN_PERSON_REQUIRED', message: 'Solo los alumnos presenciales activos pueden responder.' });
+      }
+      const { current } = await this.lockActiveAnnouncement(tx, id);
+      this.assertAnnouncementRequestsParticipation(current.requiresParticipation);
+      return tx.salaAnnouncementResponse.upsert({
+        where: { announcementId_personId: { announcementId: id, personId } },
+        create: { announcementId: id, personId, participates },
+        update: { participates },
+        select: { participates: true },
+      });
+    });
+  }
+
+  async listAnnouncementResponses(id: string): Promise<SalaAnnouncementResponsesDto> {
+    return this.prisma.$transaction(async tx => {
+      const announcement = await tx.salaAnnouncement.findUnique({
+        where: { id }, select: { expiresOn: true, withdrawnAt: true, requiresParticipation: true },
+      });
+      if (!announcement) throw this.announcementNotFound();
+      this.assertAnnouncementRequestsParticipation(announcement.requiresParticipation);
+
+      const { withdrawnAt, expiresOn } = announcement;
+      const today = this.date(this.todayOperational());
+      const withdrawalDate = withdrawnAt ? this.date(this.todayOperational(withdrawnAt)) : null;
+      const closedOn = withdrawalDate && withdrawalDate <= expiresOn ? withdrawalDate : expiresOn;
+      const membership: Prisma.SalaParticipationWhereInput = withdrawnAt || expiresOn < today
+        ? {
+          plan: inPersonPlan,
+          startDate: { lte: closedOn },
+          AND: [
+            { OR: [{ endDate: null }, { endDate: { gte: closedOn } }] },
+            ...(withdrawnAt && withdrawalDate?.getTime() === closedOn.getTime()
+              ? [{ OR: [{ startDate: { lt: closedOn } }, { createdAt: { lte: withdrawnAt } }] }]
+              : []),
+          ],
+        }
+        : activeInPerson;
+
+      const responses = await tx.salaAnnouncementResponse.findMany({
+        where: { announcementId: id },
+        select: { participates: true, updatedAt: true, person: { select: participantName } },
+      });
+      const pendingPeople = await tx.person.findMany({
+        where: {
+          salaParticipations: { some: membership },
+          salaAnnouncementResponses: { none: { announcementId: id } },
+        },
+        select: participantName,
+      });
+      const participants: SalaAnnouncementParticipantDto[] = [];
+      const nonParticipants: SalaAnnouncementParticipantDto[] = [];
+      const toParticipant = ({ id: personId, firstName, lastName }: Prisma.PersonGetPayload<{ select: typeof participantName }>, respondedAt: Date | null) =>
+        ({ personId, firstName, lastName, respondedAt: respondedAt?.toISOString() ?? null });
+      const pending = pendingPeople.map(person => toParticipant(person, null));
+      for (const response of responses) {
+        (response.participates ? participants : nonParticipants).push(toParticipant(response.person, response.updatedAt));
+      }
+      for (const group of [participants, nonParticipants, pending]) {
+        group.sort((a, b) => participantCollator.compare(a.lastName, b.lastName)
+          || participantCollator.compare(a.firstName, b.firstName) || a.personId.localeCompare(b.personId));
+      }
+      return {
+        participants, nonParticipants, pending,
+        participantsCount: participants.length,
+        nonParticipantsCount: nonParticipants.length,
+        pendingCount: pending.length,
+        total: participants.length + nonParticipants.length + pending.length,
+      };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  }
+
+  private assertAnnouncementRequestsParticipation(requiresParticipation: boolean) {
+    if (!requiresParticipation) {
+      throw new ConflictException({ code: 'SALA_ANNOUNCEMENT_PARTICIPATION_NOT_REQUESTED', message: 'Esta publicación no solicita confirmación de participación.' });
+    }
+  }
+
+  private announcementNotFound() {
+    return new NotFoundException({ code: 'SALA_ANNOUNCEMENT_NOT_FOUND', message: 'No encontramos la publicación.' });
+  }
+
+  async createAnnouncement(input: SalaAnnouncementDto, createdById: string) {
+    const today = this.todayOperational();
+    this.assertAnnouncementExpiry(input.expiresOn, today);
+    const dates = this.announcementEventFields(input);
+    const announcement = await this.prisma.salaAnnouncement.create({
+      data: {
+        ...dates,
+        title: input.title,
+        description: input.description,
+        expiresOn: this.date(input.expiresOn),
+        requiresParticipation: input.requiresParticipation ?? false,
+        createdById,
+      },
+      include: announcementInclude,
+    });
+    return this.announcementResponse(announcement, this.todayOperational());
+  }
+
+  async updateAnnouncement(id: string, input: UpdateSalaAnnouncementDto) {
+    return this.prisma.$transaction(async tx => {
+      const { current, now, today } = await this.lockActiveAnnouncement(tx, id);
+      if (input.expiresOn !== undefined) this.assertAnnouncementExpiry(input.expiresOn, today);
+      if (input.requiresParticipation === false && current.requiresParticipation
+        && await tx.salaAnnouncementResponse.findFirst({ where: { announcementId: id }, select: { personId: true } })) {
+        throw new ConflictException({
+          code: 'SALA_ANNOUNCEMENT_HAS_RESPONSES',
+          message: 'No podés desactivar la confirmación de participación porque esta publicación ya tiene respuestas registradas.',
+        });
+      }
+      const dates = this.announcementEventFields(input, current);
+      const announcement = await tx.salaAnnouncement.update({
+        where: { id },
+        data: {
+          ...dates,
+          ...(input.title === undefined ? {} : { title: input.title }),
+          ...(input.description === undefined ? {} : { description: input.description }),
+          ...(input.expiresOn === undefined ? {} : { expiresOn: this.date(input.expiresOn) }),
+          ...(input.requiresParticipation === undefined ? {} : { requiresParticipation: input.requiresParticipation }),
+          updatedAt: now,
+        },
+        include: announcementInclude,
+      });
+      return this.announcementResponse(announcement, today);
+    });
+  }
+
+  async withdrawAnnouncement(id: string) {
+    return this.prisma.$transaction(async tx => {
+      const { now, today } = await this.lockActiveAnnouncement(tx, id);
+      const announcement = await tx.salaAnnouncement.update({
+        where: { id }, data: { withdrawnAt: now, updatedAt: now }, include: announcementInclude,
+      });
+      return this.announcementResponse(announcement, today);
+    });
+  }
+
+  private async lockActiveAnnouncement(tx: Prisma.TransactionClient, id: string) {
+    await tx.$queryRaw`SELECT id FROM sala_announcements WHERE id = ${id}::uuid FOR UPDATE`;
+    const current = await tx.salaAnnouncement.findUnique({ where: { id } });
+    if (!current) {
+      throw this.announcementNotFound();
+    }
+    const now = new Date();
+    const today = this.todayOperational(now);
+    if (current.withdrawnAt || current.expiresOn < this.date(today)) {
+      throw new ConflictException({ code: 'SALA_ANNOUNCEMENT_READ_ONLY', message: 'Solo se pueden modificar publicaciones vigentes.' });
+    }
+    return { current, now, today };
+  }
+
+  private assertAnnouncementExpiry(expiresOn: string, today: string) {
+    if (expiresOn < today) {
+      throw new BadRequestException({ code: 'SALA_ANNOUNCEMENT_EXPIRY_PAST', message: 'La fecha de vencimiento no puede ser anterior a hoy.' });
+    }
+  }
+
+  private announcementEventFields(input: UpdateSalaAnnouncementDto, current?: { eventDate: Date | null; eventTime: Date | null }) {
+    const eventDate = input.eventDate === undefined ? current?.eventDate : input.eventDate === null ? null : this.date(input.eventDate);
+    const eventTime = input.eventTime === undefined ? current?.eventTime : input.eventTime === null ? null : this.time(input.eventTime);
+    if (eventTime && !eventDate) {
+      throw new BadRequestException({ code: 'SALA_ANNOUNCEMENT_EVENT_DATE_REQUIRED', message: 'Ingresá una fecha para indicar la hora del evento.' });
+    }
+    return {
+      eventDate: eventDate ?? null,
+      eventTime: eventTime ?? null,
+    };
+  }
+
+  private announcementResponse(announcement: AnnouncementWithCreator, today: string): SalaAnnouncementResponseDto {
+    const { id, title, description, eventDate, eventTime, expiresOn, requiresParticipation, createdBy, createdAt, updatedAt, withdrawnAt } = announcement;
+    const expiry = expiresOn.toISOString().slice(0, 10);
+    return {
+      id, title, description, requiresParticipation, createdBy, hasResponses: announcement._count.responses > 0,
+      eventDate: eventDate?.toISOString().slice(0, 10) ?? null,
+      eventTime: eventTime?.toISOString().slice(11, 16) ?? null,
+      expiresOn: expiry,
+      createdAt: createdAt.toISOString(),
+      updatedAt: updatedAt.toISOString(),
+      withdrawnAt: withdrawnAt?.toISOString() ?? null,
+      status: withdrawnAt ? 'WITHDRAWN' : expiry < today ? 'EXPIRED' : 'ACTIVE',
+    };
+  }
 
   registerPaperHealthDeclaration(personId: string, signedOn: string, actorId: string) { return this.health.registerPaper(personId, signedOn, actorId); }
   healthDeclarationStatus(personId: string) { return this.health.status(personId); }
@@ -884,8 +1120,50 @@ export class SalaService {
     if (id && !await this.prisma.exerciseMovementPattern.findUnique({ where: { id } })) throw new BadRequestException({ code: 'SALA_MOVEMENT_PATTERN_NOT_FOUND', message: 'No existe el patrón seleccionado.' });
   }
   async listExerciseDefinitions(includeInactive = false) { return this.prisma.exerciseDefinition.findMany({ where: includeInactive ? {} : { isActive: true }, orderBy: { name: 'asc' } }); }
-  async createExerciseDefinition(input: ExerciseDefinitionDto) { await this.validateMovementPattern(input.movementPatternId); try { return await this.prisma.exerciseDefinition.create({ data: { ...(input.movementPatternId !== undefined ? { movementPatternId: input.movementPatternId } : {}), name: input.name.trim(), primaryMuscle: this.optionalText(input.primaryMuscle), description: this.optionalText(input.description), requiresWeight: input.requiresWeight ?? null } }); } catch (error) { if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') throw new ConflictException({ code: 'SALA_EXERCISE_DUPLICATE', message: 'Exercise already exists' }); throw error; } }
-  async updateExerciseDefinition(id: string, input: ExerciseDefinitionDto) { await this.validateMovementPattern(input.movementPatternId); try { return await this.prisma.exerciseDefinition.update({ where: { id }, data: { ...(input.movementPatternId !== undefined ? { movementPatternId: input.movementPatternId } : {}), ...(input.requiresWeight !== undefined ? { requiresWeight: input.requiresWeight } : {}), name: input.name.trim(), primaryMuscle: this.optionalText(input.primaryMuscle), description: this.optionalText(input.description) } }); } catch (error) { if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') throw new NotFoundException({ code: 'SALA_EXERCISE_NOT_FOUND', message: 'Exercise not found' }); if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') throw new ConflictException({ code: 'SALA_EXERCISE_DUPLICATE', message: 'Exercise already exists' }); throw error; } }
+  async createExerciseDefinition(input: ExerciseDefinitionDto) {
+    await this.validateMovementPattern(input.movementPatternId);
+    const youtubeVideoUrl = this.normalizeExerciseVideo(input.youtubeVideoUrl);
+    try {
+      return await this.prisma.exerciseDefinition.create({ data: {
+        ...(input.movementPatternId !== undefined ? { movementPatternId: input.movementPatternId } : {}),
+        name: input.name.trim(),
+        primaryMuscle: this.optionalText(input.primaryMuscle),
+        description: this.optionalText(input.description),
+        requiresWeight: input.requiresWeight ?? null,
+        youtubeVideoUrl,
+      } });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') throw new ConflictException({ code: 'SALA_EXERCISE_DUPLICATE', message: 'Exercise already exists' });
+      throw error;
+    }
+  }
+
+  async updateExerciseDefinition(id: string, input: ExerciseDefinitionDto) {
+    await this.validateMovementPattern(input.movementPatternId);
+    const youtubeVideoUrl = input.youtubeVideoUrl === undefined ? undefined : this.normalizeExerciseVideo(input.youtubeVideoUrl);
+    try {
+      return await this.prisma.exerciseDefinition.update({ where: { id }, data: {
+        ...(input.movementPatternId !== undefined ? { movementPatternId: input.movementPatternId } : {}),
+        ...(input.requiresWeight !== undefined ? { requiresWeight: input.requiresWeight } : {}),
+        ...(youtubeVideoUrl !== undefined ? { youtubeVideoUrl } : {}),
+        name: input.name.trim(),
+        primaryMuscle: this.optionalText(input.primaryMuscle),
+        description: this.optionalText(input.description),
+      } });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') throw new NotFoundException({ code: 'SALA_EXERCISE_NOT_FOUND', message: 'Exercise not found' });
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') throw new ConflictException({ code: 'SALA_EXERCISE_DUPLICATE', message: 'Exercise already exists' });
+      throw error;
+    }
+  }
+
+  private normalizeExerciseVideo(input: ExerciseDefinitionDto['youtubeVideoUrl']): string | null {
+    if (!input?.trim()) return null;
+    const videoId = extractYouTubeVideoId(input);
+    if (!videoId) throw new BadRequestException({ code: 'SALA_EXERCISE_VIDEO_INVALID', message: YOUTUBE_VIDEO_URL_ERROR });
+    return `https://www.youtube.com/watch?v=${videoId}`;
+  }
+
   async retireExerciseDefinition(id: string, confirmActiveRoutineImpact: boolean) {
     return this.prisma.$transaction(async (tx) => {
       const exercise = await tx.exerciseDefinition.findUnique({ where: { id } });
@@ -998,24 +1276,38 @@ export class SalaService {
   }
 
   private routinesFor(personId: string, scope: Prisma.RoutineWhereInput) {
-    return this.prisma.routine.findMany({ where: { personId, ...scope }, include: { ...this.routineTemplateInclude(), _count: { select: { trainingRecords: true } } }, orderBy: { version: 'desc' } });
+    const { days } = this.routineTemplateInclude();
+    return this.prisma.routine.findMany({
+      where: { personId, ...scope },
+      include: {
+        _count: { select: { trainingRecords: true } },
+        days: { ...days, include: { ...days.include, _count: { select: { weights: true } } } },
+      },
+      orderBy: { version: 'desc' },
+    });
   }
 
   private presentRoutines(
     routines: Awaited<ReturnType<SalaService['routinesFor']>>,
     historical: Awaited<ReturnType<SalaService['routinesFor']>> = [],
   ) {
+    const hasRecords = (routine: Pick<(typeof routines)[number], '_count' | 'days'>) =>
+      routine._count.trainingRecords > 0 || routine.days.some(day => day._count.weights > 0);
     const presented = routinePresentation(routines, this.todayOperational());
-    const cancelled = routines.filter(r => r.cancelledAt && r._count.trainingRecords > 0 && !presented.some(p => p.id === r.id)).map(r => ({ ...r, effectiveFrom: r.effectiveFrom.toISOString().slice(0,10), effectiveUntil: null, status: 'HISTORICAL' as const }));
+    const cancelled = routines.filter(r => r.cancelledAt && hasRecords(r) && !presented.some(p => p.id === r.id)).map(r => ({ ...r, effectiveFrom: r.effectiveFrom.toISOString().slice(0,10), effectiveUntil: null, status: 'HISTORICAL' as const }));
     const ended = historical.flatMap(routine => {
       const period = routinePeriods([routine])[0];
-      if ((!period || period.from === period.until) && !routine._count.trainingRecords) return [];
+      if ((!period || period.from === period.until) && !hasRecords(routine)) return [];
       return [{
         ...routine, effectiveFrom: routine.effectiveFrom.toISOString().slice(0, 10),
         effectiveUntil: period?.until ?? null, status: 'HISTORICAL' as const,
       }];
     });
-    return [...presented, ...cancelled, ...ended].map(r => ({ ...r, hasTrainingRecords: r._count.trainingRecords > 0 })).sort((a,b) => b.version - a.version);
+    return [...presented, ...cancelled, ...ended].map(routine => ({
+      ...routine,
+      days: routine.days.map(({ _count, ...day }) => { void _count; return day; }),
+      hasTrainingRecords: hasRecords(routine),
+    })).sort((a, b) => b.version - a.version);
   }
   private async assertRoutineAccess(ref: { onlineStudentId: string | null }, actor: InternalActor | undefined, tx: Prisma.TransactionClient = this.prisma) {
     if (actor && ref.onlineStudentId && !await tx.onlineStudent.findFirst({
@@ -1167,7 +1459,7 @@ export class SalaService {
       const index = ordered.findIndex(r => r.id === id);
       if ((ordered[index - 1] && effectiveFrom < ordered[index - 1]!.effectiveFrom) || (ordered[index + 1] && effectiveFrom > ordered[index + 1]!.effectiveFrom)) throw new BadRequestException({ code: 'SALA_ROUTINE_DATE_ORDER', message: 'La fecha debe respetar el orden de las otras rutinas.' });
       const records = await tx.salaTrainingRecord.findMany({ where: { personId: routine.personId, routine: { onlineStudentId: routine.onlineStudentId } } });
-      if (input.days && records.some(r => r.routineId === id)) throw new BadRequestException({ code: 'SALA_ROUTINE_HAS_RECORDS', message: 'Esta rutina tiene entrenamientos. Solo podés modificar la fecha.' });
+      if (input.days && (records.some(r => r.routineId === id) || await tx.salaRoutineWeight.count({ where: { routineId: id } }))) throw new BadRequestException({ code: 'SALA_ROUTINE_HAS_RECORDS', message: 'Esta rutina tiene entrenamientos. Solo podés modificar la fecha.' });
       const proposed = versions.map(r => r.id === id ? { ...r, effectiveFrom } : r);
       const allowsRecord = (periods: typeof versions, record: typeof records[number]) => record.month
         ? routineAllowsMonth(periods, record.routineId, record.month)

@@ -1,6 +1,6 @@
 import { TrainingRecordService } from '../sala/training-record.service';
 import { routineForDate } from '../sala/routine-periods';
-import type { SaveMonthlyTrainingWeightsDto, CreateTrainingRecordDto, CorrectTrainingRecordDto, TrainingRecordQueryDto } from '../sala/training-record.dto';
+import type { SaveMonthlyTrainingWeightsDto, SaveRoutineWeightsDto, CreateTrainingRecordDto, CorrectTrainingRecordDto, TrainingRecordQueryDto } from '../sala/training-record.dto';
 import { HealthDeclarationService } from '../sala/health-declaration/health-declaration.service';
 import type { SubmitHealthDeclarationDto } from '../sala/health-declaration/health-declaration.dto';
 import { PORTAL_SESSION_TTL_MS } from './portal-session';
@@ -65,22 +65,40 @@ export class PortalService {
   async trainingContext(token: string | undefined, date?: string) {
     const { person } = await this.ready(token);
     const { inPerson, online } = await this.salaMembership(person.id);
-    return this.training.context(person.id, date, inPerson ? null : online?.id ?? null, inPerson ? online?.id : undefined);
+    const context = await this.training.context(person.id, date, inPerson ? null : online?.id ?? null, inPerson ? online?.id : undefined);
+    return inPerson || online ? context : { ...context, routine: null };
   }
   async trainingList(token: string | undefined, query: TrainingRecordQueryDto) { const { person } = await this.ready(token); return this.training.list(person.id, query); }
   async trainingMonth(token: string | undefined, month: string) { const { person } = await this.ready(token); return this.training.listMonth(person.id, month); }
   async trainingDetail(token: string | undefined, id: string) { const { person } = await this.ready(token); return this.training.detail(person.id, id); }
   async trainingCreate(token: string | undefined, input: CreateTrainingRecordDto) { const { person } = await this.ready(token); return this.training.create(person.id, input); }
+  async routineWeights(token: string | undefined, routineId: string, dayId: string) {
+    const { person } = await this.ready(token);
+    return this.training.routineWeights(person.id, routineId, dayId);
+  }
+  async saveRoutineWeights(token: string | undefined, routineId: string, dayId: string, input: SaveRoutineWeightsDto) {
+    const { person } = await this.ready(token);
+    return this.training.saveRoutineWeights(person.id, routineId, dayId, input);
+  }
   async trainingMonthlySave(token: string | undefined, input: SaveMonthlyTrainingWeightsDto) { const { person } = await this.ready(token); return this.training.saveMonthlyWeights(person.id, input); }
   async trainingCorrect(token: string | undefined, id: string, input: CorrectTrainingRecordDto) { const { person } = await this.ready(token); return this.training.correct(person.id, id, input); }
   private async salaMembership(personId: string) {
-    const inPerson = await this.prisma.salaParticipation.findFirst({
-      where: { personId, endDate: null, plan: { isOnline: false } }, select: { id: true },
-    });
+    const inPerson = await this.salaService.activeInPersonMembership(personId);
     const online = await this.prisma.onlineStudent.findFirst({
       where: { personId, endDate: null }, select: { id: true },
     });
     return { inPerson, online };
+  }
+
+  async salaAnnouncements(token?: string) {
+    const { person } = await this.ready(token);
+    const { inPerson } = await this.salaMembership(person.id);
+    return inPerson ? this.salaService.listPortalAnnouncements(person.id) : [];
+  }
+
+  async saveSalaAnnouncementResponse(token: string | undefined, id: string, participates: boolean) {
+    const { person } = await this.ready(token);
+    return this.salaService.savePortalAnnouncementResponse(id, person.id, participates);
   }
 
   private async assertPortalInPerson(personId: string) {

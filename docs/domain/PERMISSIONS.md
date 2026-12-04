@@ -459,6 +459,14 @@ ADMINISTRATIVE
 GENERAL_ADMIN
 ```
 
+El mismo permiso permite crear, consultar, editar y retirar publicaciones de
+Sala, incluidas las de otros autores. El acceso se hereda por la unión de roles.
+Las publicaciones vencidas o retiradas se consultan en el historial de solo
+lectura. El permiso habilita el seguimiento nominal de respuestas y
+pendientes de eventos vigentes e históricos, con independencia del autor de
+la publicación. El seguimiento devuelve nombre, apellido, identificador de
+persona y fecha de última respuesta cuando corresponde.
+
 Las transiciones exactas continúan regidas por:
 
 ```text
@@ -1976,6 +1984,12 @@ Ejemplo:
 ```text
 CancelOwnSalaOccurrence
 ```
+
+Los eventos y anuncios requieren una sesión de Portal habilitada y una
+participación presencial activa. La vigencia de la cuota es independiente de
+este acceso. Cada alumno consulta y actualiza únicamente su propia respuesta.
+La mutación requiere el token CSRF del Portal y deriva la identidad de la
+sesión. El seguimiento nominal se reserva al equipo con `SALA_AGENDA_MANAGE`.
 
 ---
 

@@ -1,7 +1,12 @@
+import { extractYouTubeVideoId, YOUTUBE_VIDEO_URL_ERROR } from '@athleta/contracts/youtube-video';
 import { z } from 'zod';
 
 export const exerciseDefinitionSchema = z.object({
   movementPatternId: z.string().optional(),
+  youtubeVideoUrl: z.string().trim().refine(
+    value => value === '' || extractYouTubeVideoId(value) !== null,
+    YOUTUBE_VIDEO_URL_ERROR,
+  ).optional(),
   requiresWeight: z.enum(['', 'yes', 'no']),
   name: z.string().trim().min(1, 'El Nombre es obligatorio.').max(120, 'El Nombre admite hasta 120 caracteres.'),
   primaryMuscle: z.string().trim().max(120, 'El Músculo principal admite hasta 120 caracteres.'),

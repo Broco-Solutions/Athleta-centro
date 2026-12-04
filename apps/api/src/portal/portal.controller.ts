@@ -1,4 +1,5 @@
-import { SaveMonthlyTrainingWeightsDto, TrainingMonthQueryDto, TrainingRecordMonthEnvelopeDto, CreateTrainingRecordDto, CorrectTrainingRecordDto, TrainingRecordQueryDto, TrainingContextQueryDto, TrainingContextEnvelopeDto, TrainingRecordEnvelopeDto, TrainingRecordListEnvelopeDto } from '../sala/training-record.dto';
+import { PortalSalaAnnouncementListEnvelopeDto, PortalSalaAnnouncementResponseEnvelopeDto, SavePortalSalaAnnouncementResponseDto } from '../sala/sala.dto';
+import { RoutineDayWeightsEnvelopeDto, SaveRoutineWeightsDto, SaveMonthlyTrainingWeightsDto, TrainingMonthQueryDto, TrainingRecordMonthEnvelopeDto, CreateTrainingRecordDto, CorrectTrainingRecordDto, TrainingRecordQueryDto, TrainingContextQueryDto, TrainingContextEnvelopeDto, TrainingRecordEnvelopeDto, TrainingRecordListEnvelopeDto } from '../sala/training-record.dto';
 import { SubmitHealthDeclarationDto, HealthDeclarationStatusEnvelopeDto, HealthDeclarationListEnvelopeDto, HealthDeclarationDetailEnvelopeDto, HealthDocumentEnvelopeDto } from '../sala/health-declaration/health-declaration.dto';
 import { Body, Controller, Get, HttpCode, Param, Post, Put, Req, Res, Query, ParseUUIDPipe } from '@nestjs/common';
 import { ApiQuery, ApiOperation, ApiOkResponse, ApiParam, ApiBody, ApiCreatedResponse, getSchemaPath, ApiTags } from '@nestjs/swagger';
@@ -39,12 +40,50 @@ export class PortalController {
   async trainingMonth(@Req() req: Request, @Query() query: TrainingMonthQueryDto) { return { data: await this.portal.trainingMonth(this.cookie(req), query.month) }; }
   @Get('sala/training-records/:id') @ApiOperation({ operationId: 'getPortalTrainingRecord' }) @ApiParam({ name: 'id', type: String, format: 'uuid' }) @ApiOkResponse({ type: TrainingRecordEnvelopeDto })
   async trainingDetail(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string) { return { data: await this.portal.trainingDetail(this.cookie(req), id) }; }
+  @Get('sala/routines/:routineId/days/:dayId/weights')
+  @ApiOperation({ operationId: 'getPortalRoutineWeights' })
+  @ApiParam({ name: 'routineId', type: String, format: 'uuid' })
+  @ApiParam({ name: 'dayId', type: String, format: 'uuid' })
+  @ApiOkResponse({ type: RoutineDayWeightsEnvelopeDto })
+  async routineWeights(@Req() req: Request, @Param('routineId', ParseUUIDPipe) routineId: string, @Param('dayId', ParseUUIDPipe) dayId: string) {
+    return { data: await this.portal.routineWeights(this.cookie(req), routineId, dayId) };
+  }
+
+  @Put('sala/routines/:routineId/days/:dayId/weights')
+  @ApiOperation({ operationId: 'savePortalRoutineWeights' })
+  @ApiParam({ name: 'routineId', type: String, format: 'uuid' })
+  @ApiParam({ name: 'dayId', type: String, format: 'uuid' })
+  @ApiBody({ type: SaveRoutineWeightsDto })
+  @ApiOkResponse({ type: RoutineDayWeightsEnvelopeDto })
+  async saveRoutineWeights(@Req() req: Request, @Param('routineId', ParseUUIDPipe) routineId: string, @Param('dayId', ParseUUIDPipe) dayId: string, @Body() body: SaveRoutineWeightsDto) {
+    await this.portal.assertCsrf(this.cookie(req), req.header('x-csrf-token'));
+    return { data: await this.portal.saveRoutineWeights(this.cookie(req), routineId, dayId, body) };
+  }
+
   @Put('sala/training-records/monthly') @ApiOperation({ operationId: 'savePortalMonthlyTrainingWeights' }) @ApiBody({ type: SaveMonthlyTrainingWeightsDto }) @ApiOkResponse({ type: TrainingRecordMonthEnvelopeDto })
   async trainingMonthlySave(@Req() req: Request, @Body() body: SaveMonthlyTrainingWeightsDto) { await this.portal.assertCsrf(this.cookie(req), req.header('x-csrf-token')); return { data: await this.portal.trainingMonthlySave(this.cookie(req), body) }; }
   @Post('sala/training-records') @ApiOperation({ operationId: 'createPortalTrainingRecord' }) @ApiBody({ type: CreateTrainingRecordDto }) @ApiCreatedResponse({ type: TrainingRecordEnvelopeDto })
   async trainingCreate(@Req() req: Request, @Body() body: CreateTrainingRecordDto) { await this.portal.assertCsrf(this.cookie(req), req.header('x-csrf-token')); return { data: await this.portal.trainingCreate(this.cookie(req), body) }; }
   @Post('sala/training-records/:id/correct') @HttpCode(200) @ApiOperation({ operationId: 'correctPortalTrainingRecord' }) @ApiParam({ name: 'id', type: String, format: 'uuid' }) @ApiBody({ type: CorrectTrainingRecordDto }) @ApiOkResponse({ type: TrainingRecordEnvelopeDto })
   async trainingCorrect(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string, @Body() body: CorrectTrainingRecordDto) { await this.portal.assertCsrf(this.cookie(req), req.header('x-csrf-token')); return { data: await this.portal.trainingCorrect(this.cookie(req), id, body) }; }
+  @Get('sala/announcements')
+  @ApiOperation({ operationId: 'listPortalSalaAnnouncements' })
+  @ApiOkResponse({ type: PortalSalaAnnouncementListEnvelopeDto })
+  async salaAnnouncements(@Req() req: Request) {
+    return { data: await this.portal.salaAnnouncements(this.cookie(req)) };
+  }
+
+  @Put('sala/announcements/:id/response')
+  @ApiOperation({ operationId: 'savePortalSalaAnnouncementResponse' })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiBody({ type: SavePortalSalaAnnouncementResponseDto })
+  @ApiOkResponse({ type: PortalSalaAnnouncementResponseEnvelopeDto })
+  async saveSalaAnnouncementResponse(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string, @Body() body: SavePortalSalaAnnouncementResponseDto) {
+    const token = this.cookie(req);
+    await this.portal.assertCsrf(token, req.header('x-csrf-token'));
+    return { data: await this.portal.saveSalaAnnouncementResponse(token, id, body.participates) };
+  }
+
   @Get('sala') async sala(@Req() req: Request) { return { data: await this.portal.sala(this.cookie(req)) }; }
   @Get('sala/services') async salaServices(@Req() req: Request) { return { data: await this.portal.salaServices(this.cookie(req)) }; }
   @Get('sala/availability') async availability(@Req() req: Request) { const query = req.query as { date?: string; excludeFixedBookingId?: string }; return { data: await this.portal.salaAvailability(this.cookie(req), String(query.date ?? ''), query.excludeFixedBookingId) }; }

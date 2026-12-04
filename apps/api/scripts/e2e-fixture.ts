@@ -16,6 +16,36 @@ async function main(): Promise<void> {
     await prisma.session.updateMany({ where: { kind: 'INTERNAL', internalUser: { normalizedEmail: 'e2e.normal@athleta.test' } }, data: { expiresAt: new Date(Date.now() - 1000) } });
     return;
   }
+  if (kind === 'portal-announcements') {
+    const professor = await prisma.internalUser.findUniqueOrThrow({ where: { normalizedEmail: 'bart.simpson@example.test' } });
+    const plan = await prisma.salaPlan.create({ data: { name: 'Plan anuncios E2E', monthlyAmount: 1000 } });
+    const document = currentHealthDocument()!;
+    const submittedAt = new Date();
+    const startDate = new Date('2020-01-01');
+    const pinHash = await argon2.hash('1234', { type: argon2.argon2id });
+    for (const [dni, lastName, online] of [['40999301', 'Presencial', false], ['40999302', 'Online', true]] as const) {
+      const firstName = 'Alumno';
+      await prisma.person.upsert({
+        where: { normalizedDni: dni },
+        update: {},
+        create: {
+          firstName, lastName, dni, normalizedDni: dni, phone: '3515550000', birthDate: new Date('1990-01-01'),
+          portalCredential: { create: { pinHash, mustChangePin: false } },
+          ...(online
+            ? { onlineStudents: { create: { professorId: professor.id, startDate } } }
+            : { salaParticipations: { create: { mainProfessorId: professor.id, planId: plan.id, startDate } } }),
+          healthDeclarations: { create: {
+            submittedAt, validUntil: declarationValidUntil(submittedAt), documentVersion: document.version,
+            identity: { firstName, lastName, dni, confirmed: true },
+            answers: { personal: { emergencyContactName: 'Contacto sintético', emergencyContactPhone: '0000000000' }, activity: {}, kinesiology: {}, answers: {} },
+            consents: Object.fromEntries(document.consents.map(consent => [consent.key, ['physicalActivity', 'truthfulness', 'emergenciesAndPrivacy'].includes(consent.key)])),
+            document: JSON.parse(JSON.stringify(document)),
+          } },
+        },
+      });
+    }
+    return;
+  }
 if (!['normal', 'temporary', 'inactive', 'people', 'team', 'sala', 'occurrence', 'multislot', 'clinic', 'service', 'portal-reset', 'portal-fixed-edit', 'physical-evaluation', 'student-follow-up'].includes(kind ?? '')) throw new Error('Unknown e2e fixture');
   if (kind === 'student-follow-up') {
     const people = await prisma.person.findMany({ where: { normalizedDni: { in: ['40880000', '40880001', '40880002'] } }, select: { id: true } });
@@ -31,12 +61,12 @@ if (!['normal', 'temporary', 'inactive', 'people', 'team', 'sala', 'occurrence',
   if (kind === 'service') await prisma.salaServiceType.deleteMany({ where: { normalizedName: 'servicio retiro e2e' } });
   if (kind === 'portal-reset') {
     const existing = await prisma.person.findUnique({ where: { normalizedDni: '40999444' } });
-    if (existing) { await prisma.healthDeclaration.deleteMany({ where: { personId: existing.id } }); await prisma.session.deleteMany({ where: { personId: existing.id } }); await prisma.portalCredential.deleteMany({ where: { personId: existing.id } }); await prisma.salaOccurrence.deleteMany({ where: { personId: existing.id } }); await prisma.oneOffReservation.deleteMany({ where: { personId: existing.id } }); await prisma.fixedSalaBooking.deleteMany({ where: { personId: existing.id } }); await prisma.salaParticipation.deleteMany({ where: { personId: existing.id } }); await prisma.person.delete({ where: { id: existing.id } }); }
+    if (existing) { await prisma.salaAnnouncementResponse.deleteMany({ where: { personId: existing.id } }); await prisma.healthDeclaration.deleteMany({ where: { personId: existing.id } }); await prisma.session.deleteMany({ where: { personId: existing.id } }); await prisma.portalCredential.deleteMany({ where: { personId: existing.id } }); await prisma.salaOccurrence.deleteMany({ where: { personId: existing.id } }); await prisma.oneOffReservation.deleteMany({ where: { personId: existing.id } }); await prisma.fixedSalaBooking.deleteMany({ where: { personId: existing.id } }); await prisma.salaParticipation.deleteMany({ where: { personId: existing.id } }); await prisma.person.delete({ where: { id: existing.id } }); }
     await prisma.salaPlan.deleteMany({ where: { name: 'Portal Reset E2E' } });
   }
   if (kind === 'portal-fixed-edit') {
     const existing = await prisma.person.findUnique({ where: { normalizedDni: '40999445' } });
-    if (existing) { await prisma.salaPayment.deleteMany({ where: { personId: existing.id } }); await prisma.healthDeclaration.deleteMany({ where: { personId: existing.id } }); await prisma.session.deleteMany({ where: { personId: existing.id } }); await prisma.portalCredential.deleteMany({ where: { personId: existing.id } }); await prisma.salaOccurrence.deleteMany({ where: { personId: existing.id } }); await prisma.oneOffReservation.deleteMany({ where: { personId: existing.id } }); await prisma.fixedSalaBooking.deleteMany({ where: { personId: existing.id } }); await prisma.salaParticipation.deleteMany({ where: { personId: existing.id } }); await prisma.person.delete({ where: { id: existing.id } }); }
+    if (existing) { await prisma.salaAnnouncementResponse.deleteMany({ where: { personId: existing.id } }); await prisma.salaPayment.deleteMany({ where: { personId: existing.id } }); await prisma.healthDeclaration.deleteMany({ where: { personId: existing.id } }); await prisma.session.deleteMany({ where: { personId: existing.id } }); await prisma.portalCredential.deleteMany({ where: { personId: existing.id } }); await prisma.salaOccurrence.deleteMany({ where: { personId: existing.id } }); await prisma.oneOffReservation.deleteMany({ where: { personId: existing.id } }); await prisma.fixedSalaBooking.deleteMany({ where: { personId: existing.id } }); await prisma.salaParticipation.deleteMany({ where: { personId: existing.id } }); await prisma.person.delete({ where: { id: existing.id } }); }
     await prisma.salaPlan.deleteMany({ where: { name: 'Portal Fixed Edit E2E' } }); await prisma.salaServiceType.deleteMany({ where: { normalizedName: 'evaluacion portal fixed edit e2e' } });
     const windows = await prisma.salaScheduleSlot.findMany({ where: { weekday: 'MONDAY', startTime: new Date('1970-01-01T06:00:00.000Z') }, select: { id: true } }); await prisma.salaScheduleException.deleteMany({ where: { scheduleSlotId: { in: windows.map((window) => window.id) } } }); await prisma.salaScheduleSlot.deleteMany({ where: { id: { in: windows.map((window) => window.id) } } });
   }

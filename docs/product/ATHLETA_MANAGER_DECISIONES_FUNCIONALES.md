@@ -1036,6 +1036,12 @@ Estado: **CONFIRMADO / RESUELTO**. Amplía la búsqueda y el acceso al catálogo
 - La creación rápida desde el editor de Rutinas continúa disponible: incorpora el ejercicio al Día de origen y conserva los demás cambios locales. La administración contextual de la ficha del Alumno también se mantiene.
 - Los cambios del catálogo refrescan sus consultas y las de Rutinas de Alumnos y preestablecidas. No cambian contratos HTTP, esquema de datos, versionado, asociaciones ni presentación del Portal.
 
+## Rutinas — Videos explicativos de ejercicios (Parte 1)
+
+- Cada ejercicio del catálogo admite un video explicativo opcional de YouTube. Los usuarios con permiso de gestión pueden agregarlo, reemplazarlo, quitarlo y previsualizarlo desde **Rutinas → Ejercicios**. El listado indica si cada ejercicio tiene video y permite filtrar por esa condición.
+- Se aceptan enlaces HTTPS a videos individuales, incluidos Shorts y enlaces compartidos. La previsualización depende de que YouTube permita reproducir el video en sitios externos.
+- El enlace pertenece a la definición del ejercicio y se podrá reutilizar en una futura etapa del Portal.
+
 ## Sala — Registro de entrenamientos del alumno — 2026-10-26
 
 Definición aprobada: el alumno registra desde el Portal un único peso realizado en

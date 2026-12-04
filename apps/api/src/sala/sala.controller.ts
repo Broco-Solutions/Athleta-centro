@@ -1,8 +1,9 @@
+import { SalaAnnouncementDto, SalaAnnouncementEnvelopeDto, SalaAnnouncementListEnvelopeDto, SalaAnnouncementResponsesEnvelopeDto, UpdateSalaAnnouncementDto } from './sala.dto';
 import { ChangeStudentModalityDto, StudentModalityEnvelopeDto, OnlineStudentEnrollmentDto, OnlineStudentEnrollmentEnvelopeDto, OnlineStudentEnvelopeDto } from './sala.dto';
 import { SalaCatalogPlanListEnvelopeDto, UpdateActiveRoutineExercisesDto, UpdateScheduledRoutineDto } from './sala.dto';
 import { MovementPatternDto, MovementPatternEnvelopeDto, MovementPatternListEnvelopeDto } from './sala.dto';
 import { TrainingRecordService } from './training-record.service';
-import { TrainingMonthQueryDto, TrainingRecordMonthEnvelopeDto, TrainingRecordQueryDto, TrainingRecordEnvelopeDto, TrainingRecordListEnvelopeDto } from './training-record.dto';
+import { RoutineDayWeightsEnvelopeDto, TrainingMonthQueryDto, TrainingRecordMonthEnvelopeDto, TrainingRecordQueryDto, TrainingRecordEnvelopeDto, TrainingRecordListEnvelopeDto } from './training-record.dto';
 import { RegisterPaperHealthDeclarationDto, HealthDeclarationStatusEnvelopeDto, HealthDeclarationListEnvelopeDto, HealthDeclarationDetailEnvelopeDto } from './health-declaration/health-declaration.dto';
 import type { Permission } from '../team/permissions';
 import { Body, HttpCode, Controller, Delete, Get, Param, Patch, Post, Put, Query, Req, UseGuards, ParseUUIDPipe } from '@nestjs/common';
@@ -16,6 +17,51 @@ import type { Request } from 'express';
 @ApiTags('Sala') @Controller('sala') @UseGuards(PermissionsGuard)
 export class SalaController {
   constructor(private readonly sala: SalaService, private readonly training: TrainingRecordService) {}
+  @Get('announcements')
+  @RequirePermissions('SALA_AGENDA_MANAGE')
+  @ApiOperation({ operationId: 'listSalaAnnouncements' })
+  @ApiOkResponse({ type: SalaAnnouncementListEnvelopeDto })
+  async listAnnouncements() {
+    return { data: await this.sala.listAnnouncements() };
+  }
+
+  @Get('announcements/:id/responses')
+  @RequirePermissions('SALA_AGENDA_MANAGE')
+  @ApiOperation({ operationId: 'listSalaAnnouncementResponses' })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiOkResponse({ type: SalaAnnouncementResponsesEnvelopeDto })
+  async listAnnouncementResponses(@Param('id', ParseUUIDPipe) id: string) {
+    return { data: await this.sala.listAnnouncementResponses(id) };
+  }
+
+  @Post('announcements')
+  @RequirePermissions('SALA_AGENDA_MANAGE')
+  @ApiOperation({ operationId: 'createSalaAnnouncement' })
+  @ApiBody({ type: SalaAnnouncementDto })
+  @ApiCreatedResponse({ type: SalaAnnouncementEnvelopeDto })
+  async createAnnouncement(@Body() body: SalaAnnouncementDto, @CurrentActor() actor: InternalActor) {
+    return { data: await this.sala.createAnnouncement(body, actor.id) };
+  }
+
+  @Patch('announcements/:id')
+  @RequirePermissions('SALA_AGENDA_MANAGE')
+  @ApiOperation({ operationId: 'updateSalaAnnouncement' })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiBody({ type: UpdateSalaAnnouncementDto })
+  @ApiOkResponse({ type: SalaAnnouncementEnvelopeDto })
+  async updateAnnouncement(@Param('id', ParseUUIDPipe) id: string, @Body() body: UpdateSalaAnnouncementDto) {
+    return { data: await this.sala.updateAnnouncement(id, body) };
+  }
+
+  @Delete('announcements/:id')
+  @RequirePermissions('SALA_AGENDA_MANAGE')
+  @ApiOperation({ operationId: 'withdrawSalaAnnouncement' })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiOkResponse({ type: SalaAnnouncementEnvelopeDto })
+  async withdrawAnnouncement(@Param('id', ParseUUIDPipe) id: string) {
+    return { data: await this.sala.withdrawAnnouncement(id) };
+  }
+
   @Post('people/:personId/health-declarations/register-paper') @RequirePermissions('SALA_PARTICIPATION_MANAGE') @ApiOperation({ operationId: 'registerPaperHealthDeclaration' }) @ApiParam({ name: 'personId', type: String, format: 'uuid' }) @ApiBody({ type: RegisterPaperHealthDeclarationDto }) @ApiCreatedResponse({ type: HealthDeclarationStatusEnvelopeDto })
   async registerPaperHealthDeclaration(@Req() request: Request & { athletaUserId?: string }, @Param('personId', ParseUUIDPipe) personId: string, @Body() body: RegisterPaperHealthDeclarationDto, @CurrentActor() actor: InternalActor) { await this.sala.assertPersonVisible(personId, actor); return { data: await this.sala.registerPaperHealthDeclaration(personId, body.signedOn, this.actor(request)) }; }
   @Get('people/:personId/health-declaration/status') @RequirePermissions('SALA_RELATION_READ') @ApiOperation({ operationId: 'getPersonHealthDeclarationStatus' }) @ApiParam({ name: 'personId', type: String, format: 'uuid' }) @ApiOkResponse({ type: HealthDeclarationStatusEnvelopeDto })
@@ -92,6 +138,17 @@ export class SalaController {
   async trainingMonth(@Param('personId', ParseUUIDPipe) personId: string, @Query() query: TrainingMonthQueryDto, @CurrentActor() actor: InternalActor) { await this.sala.assertPersonVisible(personId, actor); return { data: await this.training.listMonth(personId, query.month, this.sala.trainingAccess(actor)) }; }
   @Get('people/:personId/training-records/:id') @RequirePermissions('SALA_ROUTINE_READ') @ApiOperation({ operationId: 'getPersonTrainingRecord' }) @ApiParam({ name: 'personId', type: String, format: 'uuid' }) @ApiParam({ name: 'id', type: String, format: 'uuid' }) @ApiOkResponse({ type: TrainingRecordEnvelopeDto })
   async trainingDetail(@Param('personId', ParseUUIDPipe) personId: string, @Param('id', ParseUUIDPipe) id: string, @CurrentActor() actor: InternalActor) { await this.sala.assertPersonVisible(personId, actor); return { data: await this.training.detail(personId, id, this.sala.trainingAccess(actor)) }; }
+  @Get('people/:personId/routines/:routineId/days/:dayId/weights')
+  @RequirePermissions('SALA_ROUTINE_READ')
+  @ApiOperation({ operationId: 'getPersonRoutineWeights' })
+  @ApiParam({ name: 'personId', type: String, format: 'uuid' })
+  @ApiParam({ name: 'routineId', type: String, format: 'uuid' })
+  @ApiParam({ name: 'dayId', type: String, format: 'uuid' })
+  @ApiOkResponse({ type: RoutineDayWeightsEnvelopeDto })
+  async routineWeights(@Param('personId', ParseUUIDPipe) personId: string, @Param('routineId', ParseUUIDPipe) routineId: string, @Param('dayId', ParseUUIDPipe) dayId: string, @CurrentActor() actor: InternalActor) {
+    await this.sala.assertPersonVisible(personId, actor);
+    return { data: await this.training.routineWeights(personId, routineId, dayId, this.sala.trainingAccess(actor)) };
+  }
   @Get('people/:personId/routines') @RequirePermissions('SALA_ROUTINE_READ') @ApiOperation({ operationId: 'listPersonSalaRoutines' }) @ApiParam({ name: 'personId', type: String, format: 'uuid' }) @ApiQuery({ name: 'onlineStudentId', required: false, schema: { type: 'string', format: 'uuid' } }) @ApiOkResponse({ type: SalaRoutineListEnvelopeDto })
   async routines(@Param('personId', ParseUUIDPipe) personId: string, @Query('onlineStudentId', new ParseUUIDPipe({ optional: true })) onlineStudentId: string | undefined, @CurrentActor() actor: InternalActor) {
     return { data: await this.sala.listRoutines(personId, actor, onlineStudentId) };
@@ -104,7 +161,7 @@ export class SalaController {
   @Patch('movement-patterns/:id') @ApiBody({ type: MovementPatternDto }) @ApiParam({ name: 'id', type: String, format: 'uuid' }) @RequirePermissions('SALA_ROUTINE_MANAGE') @ApiOperation({ operationId: 'updateSalaMovementPattern' }) @ApiOkResponse({ type: MovementPatternEnvelopeDto }) async updateMovementPattern(@Param('id') id: string, @Body() body: MovementPatternDto) { return { data: await this.sala.saveMovementPattern(body.name, id) }; }
   @Get('exercise-definitions') @RequirePermissions('SALA_ROUTINE_READ') @ApiOperation({ operationId: 'listSalaExerciseDefinitions' }) @ApiOkResponse({ type: ExerciseDefinitionListEnvelopeDto }) async exerciseDefinitions() { return { data: await this.sala.listExerciseDefinitions() }; }
   @Post('exercise-definitions') @RequirePermissions('SALA_ROUTINE_MANAGE') @ApiOperation({ operationId: 'createSalaExerciseDefinition' }) @ApiBody({ type: ExerciseDefinitionDto }) @ApiCreatedResponse({ type: ExerciseDefinitionEnvelopeDto }) async createExercise(@Body() body: ExerciseDefinitionDto) { return { data: await this.sala.createExerciseDefinition(body) }; }
-  @Patch('exercise-definitions/:id') @RequirePermissions('SALA_ROUTINE_MANAGE') @ApiOperation({ operationId: 'updateSalaExerciseDefinition' }) @ApiParam({ name: 'id', type: String, format: 'uuid' }) @ApiBody({ type: ExerciseDefinitionDto }) async updateExercise(@Param('id') id: string, @Body() body: ExerciseDefinitionDto) { return { data: await this.sala.updateExerciseDefinition(id, body) }; }
+  @Patch('exercise-definitions/:id') @RequirePermissions('SALA_ROUTINE_MANAGE') @ApiOperation({ operationId: 'updateSalaExerciseDefinition' }) @ApiParam({ name: 'id', type: String, format: 'uuid' }) @ApiBody({ type: ExerciseDefinitionDto }) @ApiOkResponse({ type: ExerciseDefinitionEnvelopeDto }) async updateExercise(@Param('id') id: string, @Body() body: ExerciseDefinitionDto) { return { data: await this.sala.updateExerciseDefinition(id, body) }; }
   @Post('exercise-definitions/:id/retire') @RequirePermissions('SALA_ROUTINE_MANAGE') @ApiOperation({ operationId: 'retireSalaExerciseDefinition' }) @ApiParam({ name: 'id', type: String, format: 'uuid' }) @ApiBody({ type: RetireExerciseDefinitionDto }) async retireExercise(@Param('id') id: string, @Body() body: RetireExerciseDefinitionDto) { return { data: await this.sala.retireExerciseDefinition(id, body.confirmActiveRoutineImpact ?? false) }; }
   @Get('physical-test-definitions') @RequirePermissions('SALA_PHYSICAL_EVALUATION_READ') @ApiOkResponse({ type: PhysicalTestDefinitionListEnvelopeDto }) @ApiOperation({ operationId: 'listSalaPhysicalTestDefinitions' }) async physicalTests() { return { data: await this.sala.listPhysicalTests() }; }
   @Post('physical-test-definitions') @RequirePermissions('SALA_PHYSICAL_TEST_CATALOG_MANAGE') @ApiCreatedResponse({ type: PhysicalTestDefinitionEnvelopeDto }) @ApiOperation({ operationId: 'createSalaPhysicalTestDefinition' }) @ApiBody({ type: PhysicalTestDefinitionDto }) async createPhysicalTest(@Body() body: PhysicalTestDefinitionDto) { return { data: await this.sala.createPhysicalTest(body) }; }

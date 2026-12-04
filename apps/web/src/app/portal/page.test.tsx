@@ -1,9 +1,10 @@
 import React from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
 import PortalHome from './page';
+import { PortalAnnouncements } from '../../features/sala/portal-announcements';
 import * as portalUi from './portal-ui';
 import { portalFetch } from './portal-ui';
 
@@ -220,4 +221,105 @@ it('shows Online training without booking or payment sections', async () => {
   expect(screen.queryByRole('heading', { name: 'Mis turnos fijos' })).not.toBeInTheDocument();
   expect(screen.queryByText('Vigencia de Sala')).not.toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'Elegir otro horario' })).not.toBeInTheDocument();
+});
+
+const announcementUrl = 'http://localhost:3000/api/portal/sala/announcements';
+const activeNotice = {
+  id: 'event', title: 'Encuentro de Sala', description: 'Entrenamiento en grupo',
+  eventDate: '2099-12-19', eventTime: '10:00', expiresOn: '2099-12-19',
+  requiresParticipation: true, participates: null as boolean | null,
+};
+const portalIdentity = () => http.get('http://localhost:3000/api/portal/auth/session',
+  () => HttpResponse.json({ data: { person: { id: 'student' }, csrfToken: 'csrf' } }));
+
+it('leaves routine and fixed bookings usable when announcements fail', async () => {
+  let reads = 0;
+  server.use(portalIdentity(), http.get(announcementUrl, () => { reads++; return HttpResponse.json({}, { status: 503 }); }));
+  renderPortalHome();
+  expect(await screen.findByRole('heading', { name: 'Mi rutina' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Mis turnos fijos' })).toBeVisible();
+  await waitFor(() => expect(reads).toBe(1));
+  expect(screen.queryByRole('region', { name: 'Eventos y anuncios' })).not.toBeInTheDocument();
+});
+
+it('does not query announcements for exclusively online students', async () => {
+  let reads = 0;
+  server.use(portalIdentity(), http.get(announcementUrl, () => { reads++; return HttpResponse.json({ data: [activeNotice] }); }),
+    http.get('http://localhost:3000/api/portal/sala', () => HttpResponse.json({ data: { isOnline: true, fixed: [], routine: null } })));
+  renderPortalHome();
+  expect(await screen.findByText('Modalidad Online')).toBeVisible();
+  expect(screen.queryByRole('region', { name: 'Eventos y anuncios' })).not.toBeInTheDocument();
+  expect(reads).toBe(0);
+});
+
+it('persists responses, rejects duplicate submits and retains the last response after a failure or reentry', async () => {
+  let stored = { ...activeNotice };
+  let writes = 0;
+  let fail = false;
+  let release!: () => void;
+  const inFlight = new Promise<void>(resolve => { release = resolve; });
+  server.use(
+    portalIdentity(),
+    http.get(announcementUrl, () => HttpResponse.json({ data: [stored] })),
+    http.put(announcementUrl + '/event/response', async ({ request }) => {
+      expect(request.headers.get('x-csrf-token')).toBe('csrf');
+      writes++;
+      const input = await request.json() as { participates: boolean };
+      await inFlight;
+      if (fail) return HttpResponse.json({ message: 'Volvé a intentar.' }, { status: 409 });
+      stored = { ...stored, ...input };
+      return HttpResponse.json({ data: input });
+    }),
+  );
+  const { unmount } = render(<QueryClientProvider client={new QueryClient()}><PortalHome /></QueryClientProvider>);
+  const yes = await screen.findByRole('button', { name: 'Sí, voy a participar' });
+  const no = screen.getByRole('button', { name: 'No voy a participar' });
+  expect(screen.queryByRole('button', { name: 'Entendido' })).not.toBeInTheDocument();
+  fireEvent.click(yes);
+  fireEvent.click(yes);
+  expect(yes).toHaveAttribute('aria-pressed', 'false');
+  await waitFor(() => expect(writes).toBe(1));
+  expect(no).toBeDisabled();
+  release();
+  expect(await screen.findByText('Participación confirmada.')).toBeVisible();
+  fireEvent.click(no);
+  expect(await screen.findByText('Registraste que no participarás.')).toBeVisible();
+  fail = true;
+  fireEvent.click(yes);
+  expect(await screen.findByRole('alert', { name: '' })).toHaveTextContent('Volvé a intentar.');
+  expect(no).toHaveAttribute('aria-pressed', 'true');
+  expect(writes).toBe(3);
+  unmount();
+  renderPortalHome();
+  expect(await screen.findByRole('button', { name: 'No voy a participar' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('heading', { name: activeNotice.title })).toBeVisible();
+});
+
+
+it('revalidates at Buenos Aires midnight and removes an expired selected card while the page stays open', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-20T02:59:59.000Z'));
+  const client = new QueryClient();
+  const expiresToday = { ...activeNotice, expiresOn: '2026-12-19' };
+  const info = { ...activeNotice, id: 'info', title: 'Aviso posterior', requiresParticipation: false };
+  const invalidate = vi.spyOn(client, 'invalidateQueries');
+  server.use(http.get(announcementUrl, () => HttpResponse.json({ data: [info] })));
+  client.setQueryData(['portal', 'sala-announcements', 'student'], [expiresToday, info]);
+  const view = render(<QueryClientProvider client={client}><PortalAnnouncements personId="student" csrfToken="csrf" /></QueryClientProvider>);
+  try {
+    expect(screen.getByRole('heading', { name: activeNotice.title })).toBeVisible();
+    act(() => vi.advanceTimersByTime(999));
+    expect(screen.getByRole('heading', { name: activeNotice.title })).toBeVisible();
+    expect(invalidate).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.queryByRole('heading', { name: activeNotice.title })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: info.title })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Publicación siguiente' })).not.toBeInTheDocument();
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['portal', 'sala-announcements', 'student'], exact: true });
+  } finally {
+    view.unmount();
+    await client.cancelQueries();
+    client.clear();
+    vi.useRealTimers();
+  }
 });
