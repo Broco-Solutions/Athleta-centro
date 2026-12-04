@@ -1,4 +1,4 @@
-import type { SalaAnnouncementDto, SalaAnnouncementResponseDto, UpdateSalaAnnouncementDto } from './sala.dto';
+import type { PortalSalaAnnouncementDto, SalaAnnouncementParticipantDto, SalaAnnouncementResponsesDto, SalaAnnouncementDto, SalaAnnouncementResponseDto, UpdateSalaAnnouncementDto } from './sala.dto';
 import { extractYouTubeVideoId, YOUTUBE_VIDEO_URL_ERROR } from '@athleta/contracts/youtube-video';
 import type { InternalActor } from '../auth/permissions.guard';
 import { personNotFound, supervisesOnlineStudents, visibleOnlineStudents } from '../people/online-student-access';
@@ -15,8 +15,14 @@ import { FinanceCatalogService } from '../finance/finance.service';
 import type { ReassignFixedOccurrenceDto, SalaStudentListItemDto, SalaDashboardDto, SalaDashboardPersonDto, JoinSpontaneousSalaDto, CreateSpontaneousSalaStudentDto, SalaPaymentDto, CreateSalaStudentDto, ChangeFixedBookingDto, ExerciseDefinitionDto, FixedBookingDto, OneOffReservationDto, OccurrenceReferenceDto, CheckInByDniDto, CorrectPhysicalEvaluationDto, PhysicalTestResultDto, PhysicalEvaluationDto, PhysicalTestDefinitionDto, PlanDto, RoutineTemplateDto, RoutineDayDto, ReplaceRoutineDto, ReplaceScheduleSlotDto, ReplaceWeeklyScheduleDto, SalaServiceTypeDto, ScheduleExceptionDto, ScheduleSlotDto, SpontaneousOccurrenceDto, UpdateSalaConfigurationDto } from './sala.dto';
 const announcementInclude = {
   createdBy: { select: { firstName: true, lastName: true } },
+  _count: { select: { responses: true } },
 } satisfies Prisma.SalaAnnouncementInclude;
 type AnnouncementWithCreator = Prisma.SalaAnnouncementGetPayload<{ include: typeof announcementInclude }>;
+
+const inPersonPlan = { isOnline: false };
+const activeInPerson = { endDate: null, plan: inPersonPlan } satisfies Prisma.SalaParticipationWhereInput;
+const participantName = { id: true, firstName: true, lastName: true } satisfies Prisma.PersonSelect;
+const participantCollator = new Intl.Collator('es-AR');
 
 const paymentActorSelect = { id: true, firstName: true, lastName: true } satisfies Prisma.InternalUserSelect;
 const paymentResponseInclude = {
@@ -53,6 +59,117 @@ export class SalaService {
     return announcements.map(announcement => this.announcementResponse(announcement, today));
   }
 
+  activeInPersonMembership(personId: string, client: Prisma.TransactionClient = this.prisma) {
+    return client.salaParticipation.findFirst({ where: { personId, ...activeInPerson }, select: { id: true } });
+  }
+
+  async listPortalAnnouncements(personId: string): Promise<PortalSalaAnnouncementDto[]> {
+    const announcements = await this.prisma.salaAnnouncement.findMany({
+      where: { withdrawnAt: null, expiresOn: { gte: this.date(this.todayOperational()) } },
+      select: {
+        id: true, title: true, description: true, eventDate: true, eventTime: true, expiresOn: true,
+        requiresParticipation: true,
+        responses: { where: { personId }, select: { participates: true } },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+    return announcements.map(({ id, title, description, eventDate, eventTime, expiresOn, requiresParticipation, responses }) => ({
+      id, title, description, requiresParticipation,
+      eventDate: eventDate?.toISOString().slice(0, 10) ?? null,
+      eventTime: eventTime?.toISOString().slice(11, 16) ?? null,
+      expiresOn: expiresOn.toISOString().slice(0, 10),
+      participates: requiresParticipation ? responses[0]?.participates ?? null : null,
+    }));
+  }
+
+  async savePortalAnnouncementResponse(id: string, personId: string, participates: boolean) {
+    return this.prisma.$transaction(async tx => {
+      const membership = await this.activeInPersonMembership(personId, tx);
+      if (membership) await this.lockParticipations(tx, [membership.id]);
+      if (!membership || !(await tx.salaParticipation.findUnique({
+        where: { id: membership.id, personId, ...activeInPerson }, select: { id: true },
+      }))) {
+        throw new ForbiddenException({ code: 'SALA_ANNOUNCEMENT_IN_PERSON_REQUIRED', message: 'Solo los alumnos presenciales activos pueden responder.' });
+      }
+      const { current } = await this.lockActiveAnnouncement(tx, id);
+      this.assertAnnouncementRequestsParticipation(current.requiresParticipation);
+      return tx.salaAnnouncementResponse.upsert({
+        where: { announcementId_personId: { announcementId: id, personId } },
+        create: { announcementId: id, personId, participates },
+        update: { participates },
+        select: { participates: true },
+      });
+    });
+  }
+
+  async listAnnouncementResponses(id: string): Promise<SalaAnnouncementResponsesDto> {
+    return this.prisma.$transaction(async tx => {
+      const announcement = await tx.salaAnnouncement.findUnique({
+        where: { id }, select: { expiresOn: true, withdrawnAt: true, requiresParticipation: true },
+      });
+      if (!announcement) throw this.announcementNotFound();
+      this.assertAnnouncementRequestsParticipation(announcement.requiresParticipation);
+
+      const { withdrawnAt, expiresOn } = announcement;
+      const today = this.date(this.todayOperational());
+      const withdrawalDate = withdrawnAt ? this.date(this.todayOperational(withdrawnAt)) : null;
+      const closedOn = withdrawalDate && withdrawalDate <= expiresOn ? withdrawalDate : expiresOn;
+      const membership: Prisma.SalaParticipationWhereInput = withdrawnAt || expiresOn < today
+        ? {
+          plan: inPersonPlan,
+          startDate: { lte: closedOn },
+          AND: [
+            { OR: [{ endDate: null }, { endDate: { gte: closedOn } }] },
+            ...(withdrawnAt && withdrawalDate?.getTime() === closedOn.getTime()
+              ? [{ OR: [{ startDate: { lt: closedOn } }, { createdAt: { lte: withdrawnAt } }] }]
+              : []),
+          ],
+        }
+        : activeInPerson;
+
+      const responses = await tx.salaAnnouncementResponse.findMany({
+        where: { announcementId: id },
+        select: { participates: true, updatedAt: true, person: { select: participantName } },
+      });
+      const pendingPeople = await tx.person.findMany({
+        where: {
+          salaParticipations: { some: membership },
+          salaAnnouncementResponses: { none: { announcementId: id } },
+        },
+        select: participantName,
+      });
+      const participants: SalaAnnouncementParticipantDto[] = [];
+      const nonParticipants: SalaAnnouncementParticipantDto[] = [];
+      const toParticipant = ({ id: personId, firstName, lastName }: Prisma.PersonGetPayload<{ select: typeof participantName }>, respondedAt: Date | null) =>
+        ({ personId, firstName, lastName, respondedAt: respondedAt?.toISOString() ?? null });
+      const pending = pendingPeople.map(person => toParticipant(person, null));
+      for (const response of responses) {
+        (response.participates ? participants : nonParticipants).push(toParticipant(response.person, response.updatedAt));
+      }
+      for (const group of [participants, nonParticipants, pending]) {
+        group.sort((a, b) => participantCollator.compare(a.lastName, b.lastName)
+          || participantCollator.compare(a.firstName, b.firstName) || a.personId.localeCompare(b.personId));
+      }
+      return {
+        participants, nonParticipants, pending,
+        participantsCount: participants.length,
+        nonParticipantsCount: nonParticipants.length,
+        pendingCount: pending.length,
+        total: participants.length + nonParticipants.length + pending.length,
+      };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  }
+
+  private assertAnnouncementRequestsParticipation(requiresParticipation: boolean) {
+    if (!requiresParticipation) {
+      throw new ConflictException({ code: 'SALA_ANNOUNCEMENT_PARTICIPATION_NOT_REQUESTED', message: 'Esta publicación no solicita confirmación de participación.' });
+    }
+  }
+
+  private announcementNotFound() {
+    return new NotFoundException({ code: 'SALA_ANNOUNCEMENT_NOT_FOUND', message: 'No encontramos la publicación.' });
+  }
+
   async createAnnouncement(input: SalaAnnouncementDto, createdById: string) {
     const today = this.todayOperational();
     this.assertAnnouncementExpiry(input.expiresOn, today);
@@ -75,6 +192,13 @@ export class SalaService {
     return this.prisma.$transaction(async tx => {
       const { current, now, today } = await this.lockActiveAnnouncement(tx, id);
       if (input.expiresOn !== undefined) this.assertAnnouncementExpiry(input.expiresOn, today);
+      if (input.requiresParticipation === false && current.requiresParticipation
+        && await tx.salaAnnouncementResponse.findFirst({ where: { announcementId: id }, select: { personId: true } })) {
+        throw new ConflictException({
+          code: 'SALA_ANNOUNCEMENT_HAS_RESPONSES',
+          message: 'No podés desactivar la confirmación de participación porque esta publicación ya tiene respuestas registradas.',
+        });
+      }
       const dates = this.announcementEventFields(input, current);
       const announcement = await tx.salaAnnouncement.update({
         where: { id },
@@ -106,7 +230,7 @@ export class SalaService {
     await tx.$queryRaw`SELECT id FROM sala_announcements WHERE id = ${id}::uuid FOR UPDATE`;
     const current = await tx.salaAnnouncement.findUnique({ where: { id } });
     if (!current) {
-      throw new NotFoundException({ code: 'SALA_ANNOUNCEMENT_NOT_FOUND', message: 'No encontramos la publicación.' });
+      throw this.announcementNotFound();
     }
     const now = new Date();
     const today = this.todayOperational(now);
@@ -138,7 +262,7 @@ export class SalaService {
     const { id, title, description, eventDate, eventTime, expiresOn, requiresParticipation, createdBy, createdAt, updatedAt, withdrawnAt } = announcement;
     const expiry = expiresOn.toISOString().slice(0, 10);
     return {
-      id, title, description, requiresParticipation, createdBy,
+      id, title, description, requiresParticipation, createdBy, hasResponses: announcement._count.responses > 0,
       eventDate: eventDate?.toISOString().slice(0, 10) ?? null,
       eventTime: eventTime?.toISOString().slice(11, 16) ?? null,
       expiresOn: expiry,

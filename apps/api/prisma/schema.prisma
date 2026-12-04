@@ -224,6 +224,7 @@ model Person {
   portalCredential        PortalCredential?
   portalSessions          Session[]
   salaParticipations      SalaParticipation[]
+  salaAnnouncementResponses SalaAnnouncementResponse[]
   onlineStudents          OnlineStudent[]
   fixedBookings           FixedSalaBooking[]
   reservations            OneOffReservation[]
@@ -1253,8 +1254,24 @@ model SalaAnnouncement {
   updatedAt             DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
   withdrawnAt           DateTime?     @map("withdrawn_at") @db.Timestamptz(6)
 
+  responses             SalaAnnouncementResponse[]
+
   @@index([createdById])
   @@map("sala_announcements")
+}
+
+model SalaAnnouncementResponse {
+  announcementId String           @map("announcement_id") @db.Uuid
+  personId       String            @map("person_id") @db.Uuid
+  participates   Boolean
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  announcement  SalaAnnouncement  @relation(fields: [announcementId], references: [id], onDelete: Restrict)
+  person        Person            @relation(fields: [personId], references: [id], onDelete: Restrict)
+
+  @@id([announcementId, personId])
+  @@index([personId])
+  @@map("sala_announcement_responses")
 }
 
 model SalaScheduleException {

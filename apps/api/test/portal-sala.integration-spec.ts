@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { HealthDeclarationService } from '../src/sala/health-declaration/health-declaration.service';
 import { currentHealthDocument } from '../src/sala/health-declaration/health-document';
 import cookieParser from 'cookie-parser';
@@ -53,6 +54,7 @@ describe('Portal Sala services from the current plan', () => {
     operationalDate.mockRestore();
     reservationNow.mockRestore();
     if (personId) {
+      await prisma.salaAnnouncementResponse.deleteMany({ where: { personId } });
       await prisma.salaOccurrence.deleteMany({ where: { personId } });
       await prisma.salaPaymentReversal.deleteMany({ where: { payment: { personId } } });
       await prisma.salaPayment.deleteMany({ where: { personId } });
@@ -80,6 +82,7 @@ describe('Portal Sala services from the current plan', () => {
     await prisma.salaServiceType.deleteMany({ where: { id: { in: serviceIds } } });
     if (windowId) await prisma.salaScheduleSlot.deleteMany({ where: { id: windowId } });
     if (professorId) {
+      await prisma.salaAnnouncement.deleteMany({ where: { createdById: professorId } });
       await prisma.session.deleteMany({ where: { internalUserId: professorId } });
       await prisma.internalCredential.deleteMany({ where: { internalUserId: professorId } });
       await prisma.internalUserRole.deleteMany({ where: { internalUserId: professorId } });
@@ -117,6 +120,121 @@ describe('Portal Sala services from the current plan', () => {
     return { muscle, calisthenics, participation, cookie: login.headers['set-cookie'][0] as string, csrf: login.body.data.csrfToken as string,
       body: { date, startDate: date, scheduleSlotId: window.id, startTime: '09:00' } };
   }
+
+  describe('Portal announcements', () => {
+    const path = '/api/portal/sala/announcements';
+    const input = { title: 'Encuentro de Sala', description: 'Una jornada para compartir', expiresOn: '2099-12-19', requiresParticipation: true };
+    const portalAgent = (f: Awaited<ReturnType<typeof fixture>>) => request.agent(app.getHttpServer())
+      .set('Cookie', f.cookie).set('x-csrf-token', f.csrf);
+
+    it('lists only active publications without checking the fee and accepts students who joined later', async () => {
+      const f = await fixture();
+      const event = await sala.createAnnouncement({ ...input, eventDate: '2099-12-19', eventTime: '10:00' }, professorId);
+      await prisma.salaAnnouncement.update({ where: { id: event.id }, data: { createdAt: new Date('2019-01-01') } });
+      const info = await sala.createAnnouncement({ ...input, title: 'Horarios', requiresParticipation: false }, professorId);
+      const withdrawn = await sala.createAnnouncement(input, professorId);
+      await sala.withdrawAnnouncement(withdrawn.id);
+      await prisma.salaAnnouncement.create({ data: { title: 'Vencida', description: input.description, expiresOn: new Date('2000-01-01'), createdById: professorId } });
+      expect(await prisma.salaPayment.count({ where: { personId } })).toBe(0);
+      const portal = portalAgent(f);
+      expect((await portal.get(path).expect(200)).body.data).toEqual([
+        { id: info.id, title: info.title, description: info.description, expiresOn: input.expiresOn, eventDate: null, eventTime: null, requiresParticipation: false, participates: null },
+        { id: event.id, ...input, eventDate: '2099-12-19', eventTime: '10:00', participates: null },
+      ]);
+      await portal.put(path + '/' + event.id + '/response').send({ participates: true }).expect(200);
+      await prisma.salaParticipation.update({ where: { id: f.participation.id }, data: { endDate: new Date() } });
+      expect((await portal.get(path).expect(200)).body.data).toEqual([]);
+      await portal.put(path + '/' + event.id + '/response').send({ participates: false }).expect(403);
+      expect(await prisma.salaAnnouncementResponse.findFirst({ where: { announcementId: event.id } })).toMatchObject({ participates: true });
+    });
+
+    it('rejects exclusively online members for both listing and saving', async () => {
+      const f = await fixture(undefined, false, true);
+      const event = await sala.createAnnouncement(input, professorId);
+      const portal = portalAgent(f);
+      expect((await portal.get(path).expect(200)).body.data).toEqual([]);
+      await portal.put(path + '/' + event.id + '/response').send({ participates: true }).expect(403);
+      expect(await prisma.salaAnnouncementResponse.count({ where: { announcementId: event.id } })).toBe(0);
+    });
+
+    it('requires session, CSRF and an exact boolean; keeps one private response through both changes', async () => {
+      const f = await fixture();
+      const event = await sala.createAnnouncement(input, professorId);
+      const url = path + '/' + event.id + '/response';
+      await request(app.getHttpServer()).get(path).expect(401);
+      await request(app.getHttpServer()).put(url).send({ participates: true }).expect(401);
+      await request(app.getHttpServer()).put(url).set('Cookie', f.cookie).send({ participates: true }).expect(403);
+      await request(app.getHttpServer()).put(url).set('Cookie', f.cookie).set('x-csrf-token', 'invalid').send({ participates: true }).expect(403);
+      const portal = portalAgent(f);
+      for (const body of [{}, { participates: 'false' }, { participates: 0 }, { participates: null }, { participates: true, personId: randomUUID() }]) {
+        await portal.put(url).send(body).expect(400);
+      }
+      await portal.put(path + '/invalid/response').send({ participates: true }).expect(400);
+      await portal.put(path + '/' + randomUUID() + '/response').send({ participates: true }).expect(404);
+      const info = await sala.createAnnouncement({ ...input, requiresParticipation: false }, professorId);
+      await portal.put(path + '/' + info.id + '/response').send({ participates: true }).expect(409);
+      expect(await prisma.salaAnnouncementResponse.count({ where: { announcementId: event.id } })).toBe(0);
+      const other = await prisma.person.create({ data: {
+        firstName: 'Otra', lastName: 'Persona', dni: '40000777', normalizedDni: '40000777', phone: '0000000000', birthDate: new Date('1990-01-01'),
+      } });
+      try {
+        await prisma.salaAnnouncementResponse.create({ data: { personId: other.id, announcementId: event.id, participates: true } });
+        await expect(prisma.person.delete({ where: { id: other.id } })).rejects.toMatchObject({ code: 'P2003' });
+        expect((await portal.get(path).expect(200)).body.data.find((item: { id: string }) => item.id === event.id).participates).toBeNull();
+        for (const participates of [false, true, false, false]) {
+          expect((await portal.put(url).send({ participates }).expect(200)).body.data).toEqual({ participates });
+          expect((await portal.get(path).expect(200)).body.data.find((item: { id: string }) => item.id === event.id).participates).toBe(participates);
+        }
+        const stored = await prisma.salaAnnouncementResponse.findMany({ where: { announcementId: event.id, personId } });
+        expect(stored).toEqual([expect.objectContaining({ participates: false })]);
+      } finally {
+        await prisma.salaAnnouncementResponse.deleteMany({ where: { personId: other.id } });
+        await prisma.person.delete({ where: { id: other.id } });
+      }
+    });
+
+    it('allows replies until Buenos Aires midnight and rejects later writes', async () => {
+      const f = await fixture();
+      const event = await sala.createAnnouncement(input, professorId);
+      await prisma.salaAnnouncement.update({ where: { id: event.id }, data: { expiresOn: new Date('2026-12-19') } });
+      const clock = jest.spyOn(sala as unknown as { todayOperational(now?: Date): string }, 'todayOperational');
+      const portal = portalAgent(f);
+      try {
+        const formatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
+        clock.mockReturnValue(formatter.format(new Date('2026-12-20T02:59:59Z')));
+        expect((await portal.get(path).expect(200)).body.data).toEqual([expect.objectContaining({ id: event.id })]);
+        const url = path + '/' + event.id + '/response';
+        await portal.put(url).send({ participates: true }).expect(200);
+        clock.mockReturnValue(formatter.format(new Date('2026-12-20T03:00:00Z')));
+        expect((await portal.get(path).expect(200)).body.data).toEqual([]);
+        await portal.put(url).send({ participates: false }).expect(409);
+        expect(await prisma.salaAnnouncementResponse.findFirst({ where: { announcementId: event.id } })).toMatchObject({ participates: true });
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
+    it('serializes concurrent answers and withdrawal without duplicates or lost history', async () => {
+      const f = await fixture();
+      const event = await sala.createAnnouncement(input, professorId);
+      const portal = portalAgent(f);
+      const url = path + '/' + event.id + '/response';
+      await Promise.all([
+        portal.put(url).send({ participates: true }).expect(200),
+        portal.put(url).send({ participates: false }).expect(200),
+      ]);
+      const before = await prisma.salaAnnouncementResponse.findFirstOrThrow({ where: { announcementId: event.id } });
+      const [answer] = await Promise.all([
+        portal.put(url).send({ participates: !before.participates }),
+        sala.withdrawAnnouncement(event.id),
+      ]);
+      expect([200, 409]).toContain(answer.status);
+      expect(await prisma.salaAnnouncementResponse.findMany({ where: { announcementId: event.id } }))
+        .toEqual([expect.objectContaining({ participates: answer.status === 200 ? !before.participates : before.participates, createdAt: before.createdAt })]);
+      await portal.put(url).send({ participates: false }).expect(409);
+      expect((await portal.get(path).expect(200)).body.data).toEqual([]);
+    });
+  });
 
   async function enableReplacement(participationId: string, date: string, startTime = '09:00') {
     const booking = await prisma.fixedSalaBooking.create({ data: { personId, salaParticipationId: participationId, scheduleSlotId: windowId, startTime: new Date(`1970-01-01T${startTime}:00Z`), startDate: new Date(date), endDate: new Date(date), serviceDurationMinutes: 60 } });

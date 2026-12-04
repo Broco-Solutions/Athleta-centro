@@ -4,7 +4,8 @@ import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import type { RoutineDay } from '../../features/sala/routine-editor';
-import { PortalApiError, PortalFrame, portalFetch, formatDate, formatTime, type ReplacementWeek } from './portal-ui';
+import { PortalAnnouncements } from '../../features/sala/portal-announcements';
+import { type PortalSession, PortalApiError, PortalFrame, portalFetch, formatDate, formatTime, type ReplacementWeek } from './portal-ui';
 
 type FixedBooking = { id: string; endDate?: string | null; startTime?: string; scheduleSlot?: { id: string; weekday: string } | null };
 type SalaData = { isOnline: boolean; replacementWeeks: ReplacementWeek[]; fixed: FixedBooking[]; routine?: { days: RoutineDay[] } | null; evaluations: Array<{ id: string; evaluationDate: string; results: Array<{ resultText: string; testDefinition: { id: string; name: string } }> }>; validity: { hasValidAccess: boolean; validUntil: string | null } | null };
@@ -12,6 +13,10 @@ const weekdays = [{ value: 'MONDAY', label: 'Lunes', short: 'Lun' }, { value: 'T
 const weekdayLabel = (value?: string): string => weekdays.find(item => item.value === value)?.label ?? '';
 export default function PortalHome(): React.JSX.Element {
   const data = useQuery({ queryKey: ['portal', 'sala'], queryFn: () => portalFetch<SalaData>('sala'), retry: false });
+  const session = useQuery({
+    queryKey: ['portal', 'session'], queryFn: () => portalFetch<PortalSession>('auth/session'),
+    enabled: false,
+  }).data;
   const sala = data.data ? { ...data.data, fixed: data.data.fixed.filter(item => !item.endDate) } : null;
   const routineDays = sala?.routine?.days ?? [];
   const routineExerciseCount = routineDays.reduce((total, day) => total + day.exercises.length, 0);
@@ -20,6 +25,7 @@ export default function PortalHome(): React.JSX.Element {
     {data.isError && !(data.error instanceof PortalApiError && data.error.code === 'PORTAL_SALA_UNAVAILABLE') ? <p role="alert">No pudimos cargar Sala.</p> : null}
     {sala ? <>
     {sala.isOnline ? <p className="text-sm text-muted-foreground">Modalidad Online</p> : null}
+    {!sala.isOnline && session?.person?.id && <PortalAnnouncements key={session.person.id} personId={session.person.id} csrfToken={session.csrfToken} />}
     {!sala.isOnline && sala.replacementWeeks?.some(week => week.available > 0) ? <section className="portal-replacement rounded-lg border p-5">
       <h2 className="text-lg font-semibold">Turno disponible para reprogramar</h2>
       <p className="mt-2 text-sm">Cancelaste una fecha de uno de tus turnos fijos. Podés elegir otro horario dentro de la semana habilitada.</p>

@@ -17,7 +17,7 @@ const session = {
 };
 const active: SalaAnnouncementResponseDto = {
   id: 'active', title: 'Jornada de Sala', description: 'Primer párrafo.\nSegundo párrafo.',
-  eventDate: '2026-12-19', eventTime: '00:05', expiresOn: '2026-12-18', requiresParticipation: true,
+  eventDate: '2026-12-19', eventTime: '00:05', expiresOn: '2026-12-18', requiresParticipation: true, hasResponses: false,
   createdBy: { firstName: 'Federico', lastName: 'Prueba' },
   createdAt: '2026-12-05T02:30:00Z', updatedAt: '2026-12-05T02:30:00Z', withdrawnAt: null, status: 'ACTIVE',
 };
@@ -211,4 +211,60 @@ it('offers a retry after a query error and presents both empty states', async ()
   expect(await screen.findByText('Todavía no hay publicaciones vigentes.')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Historial' }));
   expect(screen.getByText('Todavía no hay publicaciones en el historial.')).toBeVisible();
+});
+
+it('fetches live and historical details on demand and switches between nominal groups', async () => {
+  rows = [{ ...active, hasResponses: true }, { ...active, id: 'info', title: 'Comunicado', requiresParticipation: false }, ...history];
+  let responseReads = 0;
+  server.use(http.get(url + '/:id/responses', ({ params }) => {
+    responseReads++;
+    return HttpResponse.json({ data: {
+      participantsCount: 1, nonParticipantsCount: 1, pendingCount: 1, total: 3,
+      participants: [{ personId: '1', firstName: 'Mara', lastName: params.id === 'active' ? 'Álvarez' : 'Histórica', respondedAt: '2026-12-05T03:00:00Z' }],
+      nonParticipants: [{ personId: '2', firstName: 'Milo', lastName: 'Díaz', respondedAt: '2026-12-05T03:00:00Z' }],
+      pending: [{ personId: '3', firstName: 'Lina', lastName: 'Acosta', respondedAt: null }],
+    } });
+  }));
+  renderPage();
+  const view = await screen.findByRole('button', { name: 'Ver participantes' });
+  expect(responseReads).toBe(0);
+  const info = screen.getByRole('heading', { name: 'Comunicado' }).closest('article')!;
+  expect(within(info).queryByRole('button', { name: 'Ver participantes' })).not.toBeInTheDocument();
+  fireEvent.click(view);
+  expect(await screen.findByText('Mara Álvarez')).toBeVisible();
+  expect(screen.getByText('Total: 3 alumnos')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Participan (1)' })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(screen.getByRole('button', { name: 'No participan (1)' }));
+  expect(screen.getByText('Milo Díaz')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Sin responder (1)' }));
+  expect(screen.getByText('Lina Acosta')).toBeVisible();
+  expect(responseReads).toBe(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Historial' }));
+  const historic = screen.getByRole('heading', { name: 'Encuentro retirado' }).closest('article')!;
+  fireEvent.click(within(historic).getByRole('button', { name: 'Ver participantes' }));
+  expect(await screen.findByText('Mara Histórica')).toBeVisible();
+  expect(responseReads).toBe(2);
+});
+
+it('offers a retry for tracking errors and locks the checkbox when there are answers', async () => {
+  rows = [{ ...active, hasResponses: true }];
+  server.use(
+    http.get(url + '/active/responses', () => HttpResponse.json({}, { status: 503 })),
+    http.patch(url + '/active', async ({ request }) => {
+      const patch = await request.json() as Partial<SalaAnnouncementResponseDto>;
+      expect(patch.requiresParticipation).toBe(true);
+      rows = [{ ...active, ...patch, hasResponses: true }];
+      return HttpResponse.json({ data: rows[0] });
+    }),
+  );
+  renderPage();
+  fireEvent.click(await screen.findByRole('button', { name: 'Ver participantes' }));
+  expect(await screen.findByText('No pudimos cargar las respuestas.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Reintentar' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Editar' }));
+  expect(screen.getByRole('checkbox')).toBeDisabled();
+  expect(screen.getByRole('checkbox')).toBeChecked();
+  expect(screen.getByText('La confirmación de participación sigue activa porque ya hay respuestas registradas.')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+  expect(await screen.findByText('Publicación actualizada correctamente.')).toBeVisible();
 });

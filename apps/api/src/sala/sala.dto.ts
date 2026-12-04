@@ -577,6 +577,7 @@ export class SalaAnnouncementResponseDto {
   @ApiProperty({ type: String, example: '10:00', nullable: true }) eventTime!: string | null;
   @ApiProperty({ type: String, format: 'date' }) expiresOn!: string;
   @ApiProperty({ type: Boolean }) requiresParticipation!: boolean;
+  @ApiProperty({ type: Boolean }) hasResponses!: boolean;
   @ApiProperty({ type: () => SalaAnnouncementCreatorDto, nullable: true }) createdBy!: SalaAnnouncementCreatorDto | null;
   @ApiProperty({ type: String, format: 'date-time' }) createdAt!: string;
   @ApiProperty({ type: String, format: 'date-time' }) updatedAt!: string;
@@ -590,4 +591,45 @@ export class SalaAnnouncementEnvelopeDto {
 
 export class SalaAnnouncementListEnvelopeDto {
   @ApiProperty({ type: () => [SalaAnnouncementResponseDto] }) data!: SalaAnnouncementResponseDto[];
+}
+
+export class PortalSalaAnnouncementDto extends PickType(SalaAnnouncementResponseDto, [
+  'id', 'title', 'description', 'eventDate', 'eventTime', 'expiresOn', 'requiresParticipation',
+] as const) {
+  @ApiProperty({ type: Boolean, nullable: true }) participates!: boolean | null;
+}
+
+export class PortalSalaAnnouncementListEnvelopeDto {
+  @ApiProperty({ type: () => [PortalSalaAnnouncementDto] }) data!: PortalSalaAnnouncementDto[];
+}
+
+export class SavePortalSalaAnnouncementResponseDto {
+  @ApiProperty({ type: Boolean })
+  @IsBoolean()
+  participates!: boolean;
+}
+
+export class PortalSalaAnnouncementResponseEnvelopeDto {
+  @ApiProperty({ type: () => SavePortalSalaAnnouncementResponseDto }) data!: SavePortalSalaAnnouncementResponseDto;
+}
+
+export class SalaAnnouncementParticipantDto {
+  @ApiProperty({ type: String, format: 'uuid' }) personId!: string;
+  @ApiProperty({ type: String }) firstName!: string;
+  @ApiProperty({ type: String }) lastName!: string;
+  @ApiProperty({ type: String, format: 'date-time', nullable: true }) respondedAt!: string | null;
+}
+
+export class SalaAnnouncementResponsesDto {
+  @ApiProperty({ type: Number }) participantsCount!: number;
+  @ApiProperty({ type: Number }) nonParticipantsCount!: number;
+  @ApiProperty({ type: Number }) pendingCount!: number;
+  @ApiProperty({ type: Number }) total!: number;
+  @ApiProperty({ type: () => [SalaAnnouncementParticipantDto] }) participants!: SalaAnnouncementParticipantDto[];
+  @ApiProperty({ type: () => [SalaAnnouncementParticipantDto] }) nonParticipants!: SalaAnnouncementParticipantDto[];
+  @ApiProperty({ type: () => [SalaAnnouncementParticipantDto] }) pending!: SalaAnnouncementParticipantDto[];
+}
+
+export class SalaAnnouncementResponsesEnvelopeDto {
+  @ApiProperty({ type: () => SalaAnnouncementResponsesDto }) data!: SalaAnnouncementResponsesDto;
 }

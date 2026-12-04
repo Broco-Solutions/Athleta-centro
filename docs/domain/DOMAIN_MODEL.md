@@ -484,15 +484,37 @@ Una publicación de Sala comunica una novedad o un evento y puede solicitar
 confirmación de participación. Se publica al guardar. Sus destinatarios son
 todos los alumnos con participación presencial activa (`endDate: null` y
 `plan.isOnline: false`), con independencia de la vigencia de su cuota. El
-criterio se aplicará al consultar desde el Portal en la Parte 2, también para
-quienes se incorporen mientras la publicación siga vigente.
+Portal aplica este criterio también a quienes se incorporan mientras la
+publicación sigue vigente.
 
 La fecha de vencimiento es inclusiva en `America/Argentina/Buenos_Aires`.
 Administración y profesores pueden editar o retirar una publicación vigente.
 Las vencidas y retiradas se conservan en el historial de solo lectura. Las
 publicaciones son comunicaciones independientes de la agenda, los turnos y las
-asistencias. La visualización en el Portal y las respuestas quedan para la
-Parte 2.
+asistencias.
+
+El inicio del Portal muestra las publicaciones vigentes antes de Mi rutina.
+Con varias publicaciones, el carrusel avanza cada 3500 ms y permite navegar con
+flechas, indicadores o gestos horizontales. El avance se pausa durante las
+interacciones, el guardado, un error de guardado y cuando la pestaña está
+oculta. También se puede pausar manualmente y empieza en pausa si el alumno
+prefiere movimiento reducido.
+
+Confirmar es opcional. Cada alumno presencial puede guardar una respuesta
+privada y modificarla hasta el cierre de la publicación. La respuesta expresa
+intención de participar. Las publicaciones continúan visibles durante su
+vigencia con independencia de la respuesta. Una publicación con respuestas
+registradas conserva activada la solicitud de confirmación.
+
+El equipo autorizado puede consultar participantes, no participantes y
+pendientes. Cada alumno aparece en un solo grupo. El seguimiento conserva todas
+las respuestas registradas, incluso después de la baja del alumno. Los
+pendientes vigentes son alumnos presenciales activos sin respuesta. Para el
+historial se reconstruyen a partir de las participaciones presenciales que
+cubren la fecha de cierre, con inicio y fin inclusivos. En retiros, se excluyen
+también las incorporaciones del mismo día registradas después del retiro.
+Las correcciones retroactivas de fechas o modalidad pueden cambiar esa
+reconstrucción.
 
 ---
 

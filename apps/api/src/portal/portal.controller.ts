@@ -1,3 +1,4 @@
+import { PortalSalaAnnouncementListEnvelopeDto, PortalSalaAnnouncementResponseEnvelopeDto, SavePortalSalaAnnouncementResponseDto } from '../sala/sala.dto';
 import { RoutineDayWeightsEnvelopeDto, SaveRoutineWeightsDto, SaveMonthlyTrainingWeightsDto, TrainingMonthQueryDto, TrainingRecordMonthEnvelopeDto, CreateTrainingRecordDto, CorrectTrainingRecordDto, TrainingRecordQueryDto, TrainingContextQueryDto, TrainingContextEnvelopeDto, TrainingRecordEnvelopeDto, TrainingRecordListEnvelopeDto } from '../sala/training-record.dto';
 import { SubmitHealthDeclarationDto, HealthDeclarationStatusEnvelopeDto, HealthDeclarationListEnvelopeDto, HealthDeclarationDetailEnvelopeDto, HealthDocumentEnvelopeDto } from '../sala/health-declaration/health-declaration.dto';
 import { Body, Controller, Get, HttpCode, Param, Post, Put, Req, Res, Query, ParseUUIDPipe } from '@nestjs/common';
@@ -65,6 +66,24 @@ export class PortalController {
   async trainingCreate(@Req() req: Request, @Body() body: CreateTrainingRecordDto) { await this.portal.assertCsrf(this.cookie(req), req.header('x-csrf-token')); return { data: await this.portal.trainingCreate(this.cookie(req), body) }; }
   @Post('sala/training-records/:id/correct') @HttpCode(200) @ApiOperation({ operationId: 'correctPortalTrainingRecord' }) @ApiParam({ name: 'id', type: String, format: 'uuid' }) @ApiBody({ type: CorrectTrainingRecordDto }) @ApiOkResponse({ type: TrainingRecordEnvelopeDto })
   async trainingCorrect(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string, @Body() body: CorrectTrainingRecordDto) { await this.portal.assertCsrf(this.cookie(req), req.header('x-csrf-token')); return { data: await this.portal.trainingCorrect(this.cookie(req), id, body) }; }
+  @Get('sala/announcements')
+  @ApiOperation({ operationId: 'listPortalSalaAnnouncements' })
+  @ApiOkResponse({ type: PortalSalaAnnouncementListEnvelopeDto })
+  async salaAnnouncements(@Req() req: Request) {
+    return { data: await this.portal.salaAnnouncements(this.cookie(req)) };
+  }
+
+  @Put('sala/announcements/:id/response')
+  @ApiOperation({ operationId: 'savePortalSalaAnnouncementResponse' })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiBody({ type: SavePortalSalaAnnouncementResponseDto })
+  @ApiOkResponse({ type: PortalSalaAnnouncementResponseEnvelopeDto })
+  async saveSalaAnnouncementResponse(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string, @Body() body: SavePortalSalaAnnouncementResponseDto) {
+    const token = this.cookie(req);
+    await this.portal.assertCsrf(token, req.header('x-csrf-token'));
+    return { data: await this.portal.saveSalaAnnouncementResponse(token, id, body.participates) };
+  }
+
   @Get('sala') async sala(@Req() req: Request) { return { data: await this.portal.sala(this.cookie(req)) }; }
   @Get('sala/services') async salaServices(@Req() req: Request) { return { data: await this.portal.salaServices(this.cookie(req)) }; }
   @Get('sala/availability') async availability(@Req() req: Request) { const query = req.query as { date?: string; excludeFixedBookingId?: string }; return { data: await this.portal.salaAvailability(this.cookie(req), String(query.date ?? ''), query.excludeFixedBookingId) }; }

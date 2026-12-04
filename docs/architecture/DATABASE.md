@@ -854,8 +854,26 @@ al usuario interno que publica y se pone en null si ese usuario se elimina.
 `requires_participation` es false por defecto. La fecha operativa de Buenos
 Aires y `withdrawn_at` determinan la vigencia al consultar. El retiro conserva
 la fila para el historial. La tabla no tiene relaciones con agenda, reservas
-o asistencias. La integración con el Portal y el almacenamiento de respuestas
-quedan para la Parte 2.
+o asistencias.
+
+## 43.2. SalaAnnouncementResponse
+
+`sala_announcement_responses` guarda una fila por publicación y persona. Su
+clave primaria compuesta es `(announcement_id, person_id)` y tiene un índice
+por persona. `participates` guarda la última intención informada. La ausencia
+de fila representa una respuesta pendiente. `created_at` y `updated_at` son
+timestamps UTC para la primera respuesta y la última escritura.
+
+Las dos claves foráneas usan `ON DELETE RESTRICT`. El retiro de una
+publicación o la baja de una participación conserva las respuestas. Las
+operaciones de responder, editar y retirar coordinan sus transacciones con un
+bloqueo sobre la misma publicación. Una publicación con respuestas conserva
+activada la confirmación de participación.
+
+El sistema calcula los pendientes al consultar a partir de las participaciones
+de Sala. El historial reconstruye esa población en la fecha operativa de
+vencimiento o retiro, según cuál haya ocurrido primero. Los cambios
+retroactivos de modalidad o fechas pueden afectar la reconstrucción.
 
 ---
 

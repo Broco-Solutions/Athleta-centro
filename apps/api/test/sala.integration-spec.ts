@@ -88,7 +88,7 @@ describe('Sala configuration API', () => {
     await request(app.getHttpServer()).delete(`/api/sala/movement-patterns/${another.id}`).set('Cookie', denied.cookie).set('x-csrf-token', denied.csrf).expect(403);
     expect(await prisma.exerciseMovementPattern.findUnique({ where: { id: another.id } })).not.toBeNull();
   });
-  async function cleanSalaFixtures() { await prisma.salaAnnouncement.deleteMany(); await prisma.salaClinicalIndication.deleteMany(); await prisma.salaPaymentReversal.deleteMany(); await prisma.salaPaymentAllocation.deleteMany(); await prisma.salaPayment.deleteMany(); await prisma.clinicalPatient.deleteMany(); await prisma.physicalTestResult.deleteMany(); await prisma.physicalEvaluation.deleteMany(); await prisma.physicalTestDefinition.deleteMany(); await prisma.routineExercise.deleteMany(); await prisma.routineDay.deleteMany(); await prisma.routine.deleteMany(); await prisma.onlineStudent.deleteMany(); await prisma.routineTemplate.deleteMany(); await prisma.exerciseDefinition.deleteMany(); await prisma.exerciseMovementPattern.deleteMany(); await prisma.salaOccurrence.deleteMany(); await prisma.oneOffReservation.deleteMany(); await prisma.fixedSalaBooking.deleteMany(); await prisma.salaServiceType.deleteMany(); await prisma.salaCharge.deleteMany(); await prisma.salaBillingConfiguration.deleteMany(); await prisma.salaParticipation.deleteMany(); await prisma.salaScheduleException.deleteMany(); await prisma.salaScheduleSlot.deleteMany(); await prisma.salaPlan.deleteMany(); await prisma.salaConfiguration.deleteMany(); await prisma.paperHealthDeclaration.deleteMany(); await prisma.healthDeclaration.deleteMany(); await prisma.session.deleteMany(); await prisma.internalCredential.deleteMany(); await prisma.internalUserRole.deleteMany(); await prisma.internalUser.deleteMany(); await prisma.portalCredential.deleteMany(); await prisma.person.deleteMany(); }
+  async function cleanSalaFixtures() { await prisma.salaAnnouncementResponse.deleteMany(); await prisma.salaAnnouncement.deleteMany(); await prisma.salaClinicalIndication.deleteMany(); await prisma.salaPaymentReversal.deleteMany(); await prisma.salaPaymentAllocation.deleteMany(); await prisma.salaPayment.deleteMany(); await prisma.clinicalPatient.deleteMany(); await prisma.physicalTestResult.deleteMany(); await prisma.physicalEvaluation.deleteMany(); await prisma.physicalTestDefinition.deleteMany(); await prisma.routineExercise.deleteMany(); await prisma.routineDay.deleteMany(); await prisma.routine.deleteMany(); await prisma.onlineStudent.deleteMany(); await prisma.routineTemplate.deleteMany(); await prisma.exerciseDefinition.deleteMany(); await prisma.exerciseMovementPattern.deleteMany(); await prisma.salaOccurrence.deleteMany(); await prisma.oneOffReservation.deleteMany(); await prisma.fixedSalaBooking.deleteMany(); await prisma.salaServiceType.deleteMany(); await prisma.salaCharge.deleteMany(); await prisma.salaBillingConfiguration.deleteMany(); await prisma.salaParticipation.deleteMany(); await prisma.salaScheduleException.deleteMany(); await prisma.salaScheduleSlot.deleteMany(); await prisma.salaPlan.deleteMany(); await prisma.salaConfiguration.deleteMany(); await prisma.paperHealthDeclaration.deleteMany(); await prisma.healthDeclaration.deleteMany(); await prisma.session.deleteMany(); await prisma.internalCredential.deleteMany(); await prisma.internalUserRole.deleteMany(); await prisma.internalUser.deleteMany(); await prisma.portalCredential.deleteMany(); await prisma.person.deleteMany(); }
   beforeAll(async () => { app = (await Test.createTestingModule({ imports: [AppModule] }).compile()).createNestApplication(); app.use(cookieParser()); app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true })); app.setGlobalPrefix('api'); await app.init(); prisma = app.get(PrismaService); users = app.get(InternalUserService); auth = app.get(AuthService); sala = app.get(SalaService); await cleanSalaFixtures(); });
   beforeEach(() => {
     // This app is shared across cases that move the clock forward and backward.
@@ -206,6 +206,78 @@ describe('Sala configuration API', () => {
       expect(await prisma.salaAnnouncement.findUnique({ where: { id: created.id } })).toMatchObject({
         withdrawnAt: new Date(attempts.find(result => result.status === 200)!.body.data.withdrawnAt),
       });
+    });
+
+    it('tracks mutually exclusive groups and rebuilds historical pending from memberships at closing', async () => {
+      const professor = await session(Role.PROFESSOR);
+      const colleague = await session(Role.ADMINISTRATIVE);
+      const denied = await session(Role.KINESIOLOGIST);
+      const plan = await prisma.salaPlan.create({ data: { name: 'Plan de prueba', monthlyAmount: 1000 } });
+      async function student(firstName: string, lastName: string, startDate: string, endDate?: string) {
+        const dni = uniqueDni();
+        const person = await prisma.person.create({ data: {
+          firstName, lastName, dni, normalizedDni: dni, phone: '0000000000', birthDate: new Date('1990-01-01'),
+        } });
+        const membership = await prisma.salaParticipation.create({ data: {
+          personId: person.id, mainProfessorId: professor.userId, planId: plan.id,
+          startDate: new Date(startDate), endDate: endDate ? new Date(endDate) : null,
+        } });
+        return { person, membership };
+      }
+      const yes = await student('Mara', 'Álvarez', '2020-01-01');
+      const no = await student('Milo', 'Zárate', '2020-01-01');
+      const event = (await agent(professor).post(path).send({ ...input, requiresParticipation: true }).expect(201)).body.data;
+      const eventPath = path + '/' + event.id;
+      const responsesPath = eventPath + '/responses';
+      const pending = await student('Lina', 'Díaz', '2021-01-01');
+      const secondPending = await student('Tina', 'Acosta', '2020-01-01');
+      await prisma.salaParticipation.create({ data: {
+        personId: pending.person.id, mainProfessorId: professor.userId, planId: plan.id,
+        startDate: new Date('2019-01-01'), endDate: new Date('2020-01-01'),
+      } });
+      await sala.savePortalAnnouncementResponse(event.id, yes.person.id, true);
+      await sala.savePortalAnnouncementResponse(event.id, no.person.id, false);
+      await prisma.salaParticipation.update({ where: { id: yes.membership.id }, data: { endDate: new Date('2022-01-01') } });
+      await request(app.getHttpServer()).get(responsesPath).expect(401);
+      await agent(denied).get(responsesPath).expect(403);
+      const active = (await agent(colleague).get(responsesPath).expect(200)).body.data;
+      expect(active).toEqual({
+        participantsCount: 1, nonParticipantsCount: 1, pendingCount: 2, total: 4,
+        participants: [{ personId: yes.person.id, firstName: 'Mara', lastName: 'Álvarez', respondedAt: expect.any(String) }],
+        nonParticipants: [{ personId: no.person.id, firstName: 'Milo', lastName: 'Zárate', respondedAt: expect.any(String) }],
+        pending: [
+          { personId: secondPending.person.id, firstName: 'Tina', lastName: 'Acosta', respondedAt: null },
+          { personId: pending.person.id, firstName: 'Lina', lastName: 'Díaz', respondedAt: null },
+        ],
+      });
+      expect((await agent(colleague).patch(eventPath).send({ requiresParticipation: false, title: 'No persistir' }).expect(409)).body.code).toBe('SALA_ANNOUNCEMENT_HAS_RESPONSES');
+      expect(await prisma.salaAnnouncement.findUniqueOrThrow({ where: { id: event.id } })).toMatchObject({ title: input.title, requiresParticipation: true });
+      const edited = (await agent(colleague).patch(eventPath).send({ title: 'Título actualizado' }).expect(200)).body.data;
+      expect(edited).toMatchObject({ title: 'Título actualizado', hasResponses: true });
+      await agent(colleague).delete(eventPath).expect(200);
+      await student('Alta', 'Posterior', '2099-12-20');
+      expect((await agent(professor).get(responsesPath).expect(200)).body.data).toEqual(active);
+      await expect(prisma.salaAnnouncement.delete({ where: { id: event.id } })).rejects.toMatchObject({ code: 'P2003' });
+      const info = await sala.createAnnouncement(input, professor.userId);
+      await agent(colleague).get(path + '/' + info.id + '/responses').expect(409);
+    });
+
+    it('includes the inclusive closing date in expired audiences without adding later arrivals', async () => {
+      const professor = await session(Role.PROFESSOR);
+      const plan = await prisma.salaPlan.create({ data: { name: 'Plan histórico', monthlyAmount: 1000 } });
+      const createMember = async (dni: string, start: string, end?: string) => prisma.person.create({ data: {
+        firstName: 'Prueba', lastName: 'Histórica', dni, normalizedDni: dni, phone: '0000000000', birthDate: new Date('1990-01-01'),
+        salaParticipations: { create: { planId: plan.id, mainProfessorId: professor.userId, startDate: new Date(start), endDate: end ? new Date(end) : null } },
+      } });
+      const atClosing = await createMember('40000701', '2020-01-02', '2020-01-02');
+      await createMember('40000702', '2020-01-03');
+      await createMember('40000703', '2020-01-01', '2020-01-01');
+      const event = await prisma.salaAnnouncement.create({ data: {
+        title: 'Histórico', description: 'Evento vencido', createdAt: new Date('2020-01-01'),
+        expiresOn: new Date('2020-01-02'), requiresParticipation: true,
+      } });
+      const summary = (await agent(professor).get(path + '/' + event.id + '/responses').expect(200)).body.data;
+      expect(summary).toMatchObject({ pendingCount: 1, total: 1, pending: [{ personId: atClosing.id }] });
     });
 
     it('requires internal sessions, CSRF, and the existing agenda permission for every operation', async () => {

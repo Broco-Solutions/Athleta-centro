@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 
 const path = '/sala/announcements';
 const apiPath = '/api/sala/announcements';
@@ -92,4 +93,119 @@ test('denies direct navigation and API reads to a kinesiologist without the agen
   await expect(page.getByText('No tenés permiso para gestionar eventos y anuncios.')).toBeVisible();
   await expect(page.getByRole('link', { name: 'Eventos y anuncios' })).toHaveCount(0);
   expect((await page.request.get(apiPath)).status()).toBe(403);
+});
+
+test('rotates Portal publications, saves both answers and retains participation in history', async ({ page, browser, baseURL }, testInfo) => {
+  test.setTimeout(90_000);
+  execFileSync('pnpm', ['--filter', '@athleta/api', 'exec', 'tsx', 'scripts/e2e-fixture.ts', 'portal-announcements'], { cwd: '../..' });
+  await login(page, 'bart.simpson@example.test');
+  await page.goto(path);
+  const existing = (await (await page.request.get(apiPath)).json()).data as Array<{ id: string; status: string }>;
+  const internalSession = (await (await page.request.get('/api/auth/session')).json()).data;
+  for (const item of existing.filter(item => item.status === 'ACTIVE')) {
+    const retired = await page.request.delete(apiPath + '/' + item.id, { headers: { 'x-csrf-token': internalSession.csrfToken } });
+    expect(retired.status()).toBe(200);
+  }
+  await page.reload();
+  const announcements = [
+    { title: 'Horarios especiales de Sala para el último fin de semana de diciembre', description: 'El gimnasio cierra a las 18 h.\n'.repeat(22).trim() },
+    { title: 'Novedades de diciembre', description: 'Esta semana se amplían los horarios de entrenamiento.' },
+    { title: 'Encuentro presencial de fin de año', description: 'Una jornada para compartir en Sala.' },
+  ];
+  for (const [index, entry] of announcements.entries()) {
+    await newPublication(page, entry.title, entry.description);
+    if (index === 2) await page.getByRole('checkbox', { name: 'Solicitar confirmación de participación' }).check();
+    await page.getByRole('button', { name: 'Publicar' }).click();
+    await expect(page.getByRole('heading', { name: entry.title })).toBeVisible();
+  }
+
+  const context = await browser.newContext({ baseURL, hasTouch: true, viewport: { width: 390, height: 844 } });
+  const student = await context.newPage();
+  async function loginPortal(target: Page, dni: string) {
+    await target.goto('/portal/login');
+    await target.getByLabel('DNI', { exact: true }).fill(dni);
+    await target.getByLabel('PIN', { exact: true }).fill('1234');
+    await target.getByRole('button', { name: 'Ingresar' }).click();
+    await expect(target).toHaveURL('/portal');
+  }
+  let reads = 0;
+  student.on('request', request => {
+    if (request.method() === 'GET' && new URL(request.url()).pathname === '/api/portal/sala/announcements') reads++;
+  });
+  await student.bringToFront();
+  await loginPortal(student, '40999301');
+  await student.mouse.move(0, 0);
+  await expect.poll(() => student.evaluate(() => document.hidden)).toBe(false);
+  const carousel = student.getByRole('region', { name: 'Eventos y anuncios' });
+  const event = carousel.getByRole('heading', { name: announcements[2]!.title });
+  await expect(event).toBeVisible();
+  await expect(carousel.getByRole('heading', { name: announcements[1]!.title })).toBeVisible({ timeout: 5000 });
+  await expect(carousel.getByRole('heading', { name: announcements[0]!.title })).toBeVisible({ timeout: 5000 });
+  expect(reads).toBe(1);
+  await carousel.getByRole('button', { name: 'Pausar avance automático' }).click();
+  await carousel.getByRole('button', { name: 'Ir a la publicación 3' }).click();
+  const fullText = carousel.getByText(announcements[0]!.description, { exact: true });
+  await expect(fullText).toBeVisible();
+
+  for (const width of [320, 390, 430, 768, 1440]) {
+    await student.setViewportSize({ width, height: 844 });
+    await expect.poll(() => student.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await expect(student.getByRole('heading', { name: 'Mi rutina' })).toBeVisible();
+    await expect.poll(() => fullText.evaluate(el => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth
+      && el.getBoundingClientRect().bottom <= el.parentElement!.parentElement!.getBoundingClientRect().bottom)).toBe(true);
+    await carousel.screenshot({ path: testInfo.outputPath(`portal-anuncios-${width}.png`), animations: 'disabled' });
+  }
+
+  await student.setViewportSize({ width: 390, height: 844 });
+  await fullText.scrollIntoViewIfNeeded();
+  const rect = (await fullText.boundingBox())!;
+  const y = Math.max(20, rect.y + 24);
+  const touch = await context.newCDPSession(student);
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 230, y }] });
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 130, y }] });
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(event).toBeVisible();
+  const yes = carousel.getByRole('button', { name: 'Sí, voy a participar' });
+  const no = carousel.getByRole('button', { name: 'No voy a participar' });
+  expect((await yes.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await yes.click();
+  await expect(yes).toHaveAttribute('aria-pressed', 'true');
+
+  await page.bringToFront();
+  const eventCard = page.getByRole('article').filter({ has: page.getByRole('heading', { name: announcements[2]!.title }) });
+  await eventCard.getByRole('button', { name: 'Ver participantes' }).click();
+  await expect(eventCard.getByText('Alumno Presencial')).toBeVisible();
+  await student.bringToFront();
+  await no.click();
+  await expect(no).toHaveAttribute('aria-pressed', 'true');
+  await student.reload();
+  await expect(no).toHaveAttribute('aria-pressed', 'true');
+
+  await page.bringToFront();
+  await eventCard.getByRole('button', { name: 'Actualizar respuestas' }).click();
+  await eventCard.getByRole('button', { name: 'No participan (1)' }).click();
+  await expect(eventCard.getByText('Alumno Presencial')).toBeVisible();
+  await eventCard.getByRole('button', { name: 'Retirar' }).click();
+  await page.getByRole('button', { name: 'Confirmar retiro' }).click();
+  await expect(page.getByText('Publicación retirada correctamente.')).toBeVisible();
+  await page.getByRole('button', { name: 'Historial' }).click();
+  await eventCard.getByRole('button', { name: 'Ver participantes' }).click();
+  await eventCard.getByRole('button', { name: 'No participan (1)' }).click();
+  await expect(eventCard.getByText('Alumno Presencial')).toBeVisible();
+  await eventCard.screenshot({ path: testInfo.outputPath('seguimiento-historico.png') });
+
+  await student.bringToFront();
+  await student.reload();
+  await expect(carousel.getByText(/^[12] de 2$/)).toBeVisible();
+  expect((await (await student.request.get('/api/portal/sala/announcements')).json()).data.map((entry: { title: string }) => entry.title))
+    .toEqual([announcements[1]!.title, announcements[0]!.title]);
+
+  const onlineContext = await browser.newContext({ baseURL });
+  const online = await onlineContext.newPage();
+  await loginPortal(online, '40999302');
+  await expect(online.getByText('Modalidad Online')).toBeVisible();
+  await expect(online.getByRole('region', { name: 'Eventos y anuncios' })).toHaveCount(0);
+  expect((await (await online.request.get('/api/portal/sala/announcements')).json()).data).toEqual([]);
+  await onlineContext.close();
+  await context.close();
 });

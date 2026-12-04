@@ -54,9 +54,11 @@ export function AnnouncementForm({ announcement, pending, error, onCancel, onSav
     },
   });
   useEffect(() => { setFocus('title'); }, [setFocus]);
+  const hasResponses = Boolean(announcement?.hasResponses);
   const saving = pending || isSubmitting;
   const submit = handleSubmit(values => onSave({
     ...values,
+    requiresParticipation: hasResponses || values.requiresParticipation,
     eventDate: values.eventDate || null,
     eventTime: values.eventTime || null,
   }));
@@ -91,14 +93,13 @@ export function AnnouncementForm({ announcement, pending, error, onCancel, onSav
       </Field>
       <div className="space-y-1 text-sm">
         <label className="flex items-start gap-2 font-medium">
-          <input type="checkbox" className="mt-0.5 size-4 accent-primary" aria-describedby="participation-help" {...register('requiresParticipation')} />
+          <input type="checkbox" className="mt-0.5 size-4 accent-primary" aria-describedby="participation-help" {...register('requiresParticipation')} disabled={hasResponses} />
           Solicitar confirmación de participación
         </label>
-        <p id="participation-help" className="text-muted-foreground">Los alumnos podrán indicar si participarán y modificar su respuesta hasta el vencimiento.</p>
+        <p id="participation-help" className="text-muted-foreground">{hasResponses ? 'La confirmación de participación sigue activa porque ya hay respuestas registradas.' : 'Los alumnos pueden indicar si participarán y modificar su respuesta hasta el vencimiento.'}</p>
       </div>
       <div className="space-y-1 border-t border-border pt-3 text-sm text-muted-foreground">
-        <p>Destinatarios: todos los alumnos presenciales activos.</p>
-        <p>La visualización y las respuestas en el Portal todavía no están habilitadas.</p>
+        <p>La publicación aparecerá inmediatamente en el Portal de todos los alumnos presenciales activos.</p>
       </div>
     </fieldset>
     {error && <p role="alert" className="text-sm text-[var(--error-text)]">{error}</p>}

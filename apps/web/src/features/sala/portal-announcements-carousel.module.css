@@ -1,0 +1,28 @@
+.slide[data-slide-motion] {
+  --slide-offset: 100%;
+  animation: enter 240ms ease-out both;
+}
+
+.slide[data-slide-motion='enter-previous'],
+.slide[data-slide-motion='exit-next'] {
+  --slide-offset: -100%;
+}
+
+.slide[data-slide-motion^='exit'] {
+  animation-name: exit;
+}
+
+@keyframes enter {
+  from { transform: translateX(var(--slide-offset)); }
+  to { transform: translateX(0); }
+}
+
+@keyframes exit {
+  from { transform: translateX(0); }
+  to { transform: translateX(var(--slide-offset)); visibility: hidden; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slide[data-slide-motion] { animation: none; }
+  .slide[data-slide-motion^='exit'] { visibility: hidden; }
+}

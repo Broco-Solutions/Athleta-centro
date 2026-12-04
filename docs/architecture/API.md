@@ -2502,6 +2502,7 @@ consultar y `SALA_ROUTINE_MANAGE` para escribir.
 | POST | `/api/sala/announcements` | `createSalaAnnouncement` |
 | PATCH | `/api/sala/announcements/:id` | `updateSalaAnnouncement` |
 | DELETE | `/api/sala/announcements/:id` | `withdrawSalaAnnouncement` |
+| GET | `/api/sala/announcements/:id/responses` | `listSalaAnnouncementResponses` |
 
 Las operaciones requieren `SALA_AGENDA_MANAGE`. Las mutaciones aplican los
 controles existentes de sesión, Origin y CSRF. POST publica inmediatamente y
@@ -2518,8 +2519,36 @@ quitar la fecha y la hora del evento. DELETE registra el retiro y devuelve la
 publicación en el envelope `{ data: {...} }`. Las mutaciones sobre publicaciones
 vencidas o retiradas devuelven 409 con `SALA_ANNOUNCEMENT_READ_ONLY`.
 
-La API de esta etapa es de uso interno. La consulta para alumnos presenciales y
-las respuestas de participación quedan para la Parte 2.
+El campo administrativo `hasResponses` indica si la confirmación está
+protegida. Desactivarla tras recibir una respuesta devuelve 409 con
+`SALA_ANNOUNCEMENT_HAS_RESPONSES`. El seguimiento está disponible para
+eventos vigentes, vencidos y retirados. Devuelve los grupos `participants`,
+`nonParticipants` y `pending` con sus contadores y `total`. Cada integrante
+incluye `personId`, `firstName`, `lastName` y `respondedAt`, que es null para
+pendientes. Los grupos se ordenan por apellido y nombre. Consultar el
+seguimiento de un anuncio informativo devuelve 409 con
+`SALA_ANNOUNCEMENT_PARTICIPATION_NOT_REQUESTED`.
+
+| Método | Ruta del Portal | Operation ID |
+| --- | --- | --- |
+| GET | `/api/portal/sala/announcements` | `listPortalSalaAnnouncements` |
+| PUT | `/api/portal/sala/announcements/:id/response` | `savePortalSalaAnnouncementResponse` |
+
+GET devuelve `{ data: [...] }` con el identificador, título, descripción,
+fecha y hora opcionales del evento, vencimiento y solicitud de confirmación.
+Incluye solamente la respuesta propia como `participates` (true, false o
+null). Para una sesión habilitada sin participación presencial activa
+devuelve una lista vacía. Las publicaciones vencen al finalizar el día
+indicado en Buenos Aires.
+
+PUT requiere sesión habilitada y `x-csrf-token`, acepta un único campo
+booleano `participates` y devuelve `{ data: { participates } }`. La identidad
+proviene de la sesión. Responder de nuevo actualiza la misma fila mientras el
+evento siga vigente. El endpoint devuelve 403
+`SALA_ANNOUNCEMENT_IN_PERSON_REQUIRED` sin participación presencial, 404
+`SALA_ANNOUNCEMENT_NOT_FOUND` si falta la publicación, y 409
+`SALA_ANNOUNCEMENT_READ_ONLY` o `SALA_ANNOUNCEMENT_PARTICIPATION_NOT_REQUESTED`
+si el evento cerró o es informativo, respectivamente.
 
 ## Clinic
 

@@ -83,13 +83,22 @@ export class PortalService {
   async trainingMonthlySave(token: string | undefined, input: SaveMonthlyTrainingWeightsDto) { const { person } = await this.ready(token); return this.training.saveMonthlyWeights(person.id, input); }
   async trainingCorrect(token: string | undefined, id: string, input: CorrectTrainingRecordDto) { const { person } = await this.ready(token); return this.training.correct(person.id, id, input); }
   private async salaMembership(personId: string) {
-    const inPerson = await this.prisma.salaParticipation.findFirst({
-      where: { personId, endDate: null, plan: { isOnline: false } }, select: { id: true },
-    });
+    const inPerson = await this.salaService.activeInPersonMembership(personId);
     const online = await this.prisma.onlineStudent.findFirst({
       where: { personId, endDate: null }, select: { id: true },
     });
     return { inPerson, online };
+  }
+
+  async salaAnnouncements(token?: string) {
+    const { person } = await this.ready(token);
+    const { inPerson } = await this.salaMembership(person.id);
+    return inPerson ? this.salaService.listPortalAnnouncements(person.id) : [];
+  }
+
+  async saveSalaAnnouncementResponse(token: string | undefined, id: string, participates: boolean) {
+    const { person } = await this.ready(token);
+    return this.salaService.savePortalAnnouncementResponse(id, person.id, participates);
   }
 
   private async assertPortalInPerson(personId: string) {

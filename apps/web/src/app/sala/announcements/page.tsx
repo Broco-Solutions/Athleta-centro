@@ -10,6 +10,7 @@ import { Button } from '@athleta/ui';
 import { Plus } from 'lucide-react';
 import { currentSession } from '../../../features/auth/auth';
 import { WorkspaceShell } from '../../../features/auth/workspace-shell';
+import { AnnouncementParticipants } from '../../../features/sala/announcement-participants';
 import { AnnouncementForm } from '../../../features/sala/announcement-form';
 import { formatOperationalDate } from '../../../lib/operational-date';
 
@@ -34,6 +35,7 @@ const errorMessages: Record<string, string> = {
   SALA_ANNOUNCEMENT_READ_ONLY: 'Solo se pueden modificar publicaciones vigentes.',
   SALA_ANNOUNCEMENT_NOT_FOUND: 'No encontramos la publicación.',
   SALA_ANNOUNCEMENT_EXPIRY_PAST: 'La fecha de vencimiento no puede ser anterior a hoy.',
+  SALA_ANNOUNCEMENT_HAS_RESPONSES: 'No podés desactivar la confirmación de participación porque esta publicación ya tiene respuestas registradas.',
   SALA_ANNOUNCEMENT_EVENT_DATE_REQUIRED: 'Ingresá una fecha para indicar la hora del evento.',
 };
 
@@ -55,6 +57,7 @@ function AnnouncementsPanel({ csrfToken }: { csrfToken: string }) {
   const [view, setView] = useState<'active' | 'history'>('active');
   const [draft, setDraft] = useState<Announcement | 'new' | null>(null);
   const [toWithdraw, setToWithdraw] = useState<Announcement | null>(null);
+  const [participantId, setParticipantId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
   const submitting = useRef(false);
   const announcements = useQuery({
@@ -141,8 +144,8 @@ function AnnouncementsPanel({ csrfToken }: { csrfToken: string }) {
     </section>}
 
     <div role="group" aria-label="Vista de publicaciones" className="flex flex-wrap gap-2 border-b border-border pb-3">
-      <Button variant={view === 'active' ? 'secondary' : 'ghost'} aria-pressed={view === 'active'} disabled={busy} onClick={() => setView('active')}>Vigentes</Button>
-      <Button variant={view === 'history' ? 'secondary' : 'ghost'} aria-pressed={view === 'history'} disabled={busy} onClick={() => setView('history')}>Historial</Button>
+      <Button variant={view === 'active' ? 'secondary' : 'ghost'} aria-pressed={view === 'active'} disabled={busy} onClick={() => { setView('active'); setParticipantId(null); }}>Vigentes</Button>
+      <Button variant={view === 'history' ? 'secondary' : 'ghost'} aria-pressed={view === 'history'} disabled={busy} onClick={() => { setView('history'); setParticipantId(null); }}>Historial</Button>
     </div>
 
     {announcements.isPending ? <p role="status" className="text-sm text-muted-foreground">Cargando publicaciones…</p> :
@@ -170,11 +173,20 @@ function AnnouncementsPanel({ csrfToken }: { csrfToken: string }) {
                 <p>{item.requiresParticipation ? 'Solicita confirmación de participación' : 'Anuncio informativo'}</p>
                 <p>Publicado el {publicationDate.format(new Date(item.createdAt))}{item.createdBy && ` por ${item.createdBy.firstName} ${item.createdBy.lastName}`}</p>
               </div>
-              {item.status === 'ACTIVE' && <div className="flex flex-wrap gap-2">
-                <Button variant="secondary" disabled={busy} onClick={() => openForm(item)}>Editar</Button>
-                <Button variant="ghost" disabled={busy} onClick={() => { setFeedback(''); mutation.reset(); setToWithdraw(item); }}>Retirar</Button>
-              </div>}
+              <div className="flex flex-wrap gap-2">
+                {item.requiresParticipation && <Button variant="secondary" aria-expanded={participantId === item.id}
+                  aria-controls={participantId === item.id ? `participants-${item.id}` : undefined}
+                  onClick={() => setParticipantId(previous => previous === item.id ? null : item.id)}>
+                  {participantId === item.id ? 'Ocultar participantes' : 'Ver participantes'}
+                </Button>}
+                {item.status === 'ACTIVE' && <>
+                  <Button variant="secondary" disabled={busy} onClick={() => openForm(item)}>Editar</Button>
+                  <Button variant="ghost" disabled={busy} onClick={() => { setFeedback(''); mutation.reset(); setToWithdraw(item); }}>Retirar</Button>
+                </>}
+              </div>
             </div>
+            {item.requiresParticipation && participantId === item.id &&
+              <AnnouncementParticipants key={item.id} announcementId={item.id} panelId={`participants-${item.id}`} />}
           </article>
         </li>)}
       </ul>}

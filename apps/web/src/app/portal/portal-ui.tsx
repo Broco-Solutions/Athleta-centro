@@ -9,7 +9,7 @@ import Image from 'next/image';
 import { ArrowLeft, KeyRound, LogOut } from 'lucide-react';
 import { formatOperationalTime } from '../../lib/operational-time';
 
-export type PortalSession = { person?: { firstName?: string } | undefined; mustChangePin?: boolean; csrfToken?: string; healthDeclaration?: { required: boolean } };
+export type PortalSession = { person?: { id?: string; firstName?: string } | undefined; mustChangePin?: boolean; csrfToken?: string; healthDeclaration?: { required: boolean } };
 
 export class PortalApiError extends Error {
   constructor(public readonly code: string, message: string) {

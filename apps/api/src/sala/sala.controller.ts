@@ -1,4 +1,4 @@
-import { SalaAnnouncementDto, SalaAnnouncementEnvelopeDto, SalaAnnouncementListEnvelopeDto, UpdateSalaAnnouncementDto } from './sala.dto';
+import { SalaAnnouncementDto, SalaAnnouncementEnvelopeDto, SalaAnnouncementListEnvelopeDto, SalaAnnouncementResponsesEnvelopeDto, UpdateSalaAnnouncementDto } from './sala.dto';
 import { ChangeStudentModalityDto, StudentModalityEnvelopeDto, OnlineStudentEnrollmentDto, OnlineStudentEnrollmentEnvelopeDto, OnlineStudentEnvelopeDto } from './sala.dto';
 import { SalaCatalogPlanListEnvelopeDto, UpdateActiveRoutineExercisesDto, UpdateScheduledRoutineDto } from './sala.dto';
 import { MovementPatternDto, MovementPatternEnvelopeDto, MovementPatternListEnvelopeDto } from './sala.dto';
@@ -23,6 +23,15 @@ export class SalaController {
   @ApiOkResponse({ type: SalaAnnouncementListEnvelopeDto })
   async listAnnouncements() {
     return { data: await this.sala.listAnnouncements() };
+  }
+
+  @Get('announcements/:id/responses')
+  @RequirePermissions('SALA_AGENDA_MANAGE')
+  @ApiOperation({ operationId: 'listSalaAnnouncementResponses' })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiOkResponse({ type: SalaAnnouncementResponsesEnvelopeDto })
+  async listAnnouncementResponses(@Param('id', ParseUUIDPipe) id: string) {
+    return { data: await this.sala.listAnnouncementResponses(id) };
   }
 
   @Post('announcements')
