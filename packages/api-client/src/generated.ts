@@ -2290,12 +2290,38 @@ export interface TrainingExerciseSnapshotDto {
   notes: string | null;
 }
 
+export interface TrainingRoutineExerciseDto {
+  /** @nullable */
+  blockPosition: number | null;
+  id: string;
+  exerciseDefinitionId: string;
+  exerciseName: string;
+  position: number;
+  /** @nullable */
+  series: string | null;
+  /** @nullable */
+  repetitions: string | null;
+  /** @nullable */
+  duration: string | null;
+  /** @nullable */
+  load: string | null;
+  /** @nullable */
+  rest: string | null;
+  /** @nullable */
+  notes: string | null;
+  /**
+   * Enlace explicativo actual del catálogo
+   * @nullable
+   */
+  youtubeVideoUrl?: string | null;
+}
+
 export interface TrainingRoutineDayDto {
   id: string;
   /** @nullable */
   name: string | null;
   position: number;
-  exercises: TrainingExerciseSnapshotDto[];
+  exercises: TrainingRoutineExerciseDto[];
 }
 
 export type TrainingRoutineVersionDtoStatus = typeof TrainingRoutineVersionDtoStatus[keyof typeof TrainingRoutineVersionDtoStatus];
@@ -2340,6 +2366,11 @@ export interface TrainingContextExerciseDto {
   rest: string | null;
   /** @nullable */
   notes: string | null;
+  /**
+   * Enlace explicativo actual del catálogo
+   * @nullable
+   */
+  youtubeVideoUrl?: string | null;
   /** @nullable */
   lastWeightKg: string | null;
 }

@@ -209,14 +209,20 @@ describe('Portal Sala services from the current plan', () => {
   }
   it('lets an Online student train and review weights without payment or turns', async () => {
     const f = await fixture('2026-10-20', false, true);
-    const exercise = await sala.createExerciseDefinition({ name: 'Remo Online', requiresWeight: true });
+    const youtubeVideoUrl = 'https://www.youtube.com/watch?v=Ab_cD-12345';
+    const exercise = await sala.createExerciseDefinition({ name: 'Remo Online', requiresWeight: true, youtubeVideoUrl });
     exerciseDefinitionIds.push(exercise.id);
     const routine = await sala.replaceRoutine({ personId, onlineStudentId: f.participation.id, effectiveFrom: '2026-10-16', days: [{ exercises: [{ exerciseDefinitionId: exercise.id }] }] });
     const day = routine.days[0]!;
     const get = (path: string) => request(app.getHttpServer()).get('/api/portal/sala' + path).set('Cookie', f.cookie);
     const home = await get('').expect(200);
     expect(home.body.data).toMatchObject({ isOnline: true, validity: null, fixed: [], fixedOccurrences: [], reservations: [], replacementWeeks: [], routine: { id: routine.id, status: 'ACTIVE' } });
-    expect((await get('/training-context?date=2026-10-16').expect(200)).body.data.routine.id).toBe(routine.id);
+    const context = (await get('/training-context?date=2026-10-16').expect(200)).body.data;
+    const videoDay = { id: day.id, exercises: [{ id: day.exercises[0]!.id, youtubeVideoUrl }] };
+    expect(context).toMatchObject({
+      routine: { id: routine.id, days: [videoDay] },
+      routines: [{ id: routine.id, days: [videoDay] }],
+    });
     expect(await prisma.salaParticipation.count({ where: { personId } })).toBe(0);
     const weightPath = `/routines/${routine.id}/days/${day.id}/weights`;
     const changes = [1, 2, 3, 4].map(weekNumber => ({
@@ -234,6 +240,7 @@ describe('Portal Sala services from the current plan', () => {
       .send({ routineId: routine.id, routineDayId: day.id, month: '2026-10', weeks }).expect(200);
     const history = (await get('/training-records/month?month=2026-10').expect(200)).body.data;
     expect(history).toHaveLength(4);
+    for (const record of history) expect(record.exercises[0]).not.toHaveProperty('youtubeVideoUrl');
     expect(history).toContainEqual(expect.objectContaining({
       weekNumber: 4, exercises: [expect.objectContaining({ weightKg: '33' })],
     }));

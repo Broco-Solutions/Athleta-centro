@@ -1221,6 +1221,64 @@ describe('Sala training history (isolated PostgreSQL)', () => {
     expect(simultaneous.map(r => r.status).sort()).toEqual([201, 409]);
     expect(await prisma.salaTrainingRecord.count({ where: { personId: f.person.id } })).toBe(4);
   });
+
+  it('reads the current catalog video in every owned routine version while leaving weights and snapshots untouched', async () => {
+    const f = await fixture();
+    const other = await fixture();
+    const current = f.routine;
+    const day = current.days[0]!;
+    const future = await sala.replaceRoutine({
+      effectiveFrom: '2026-11-01', personId: f.person.id, salaParticipationId: f.participation.id,
+      days: [{ exercises: [{ exerciseDefinitionId: f.a.id }] }],
+    });
+    const path = '/api/portal/sala/training-context';
+    const getContext = (cookie: string) => request(app.getHttpServer()).get(path).set('Cookie', cookie).expect(200);
+    const firstUrl = 'https://www.youtube.com/watch?v=Ab_cD-12345';
+    const nextUrl = 'https://www.youtube.com/watch?v=XY_zA-67890';
+    await sala.updateExerciseDefinition(f.a.id, { name: f.a.name, youtubeVideoUrl: 'https://www.youtube.com/shorts/Ab_cD-12345' });
+
+    const saved = (await create(f).expect(201)).body.data;
+    for (const exercise of saved.exercises) expect(exercise).not.toHaveProperty('youtubeVideoUrl');
+    await request(app.getHttpServer()).put(`/api/portal/sala/routines/${current.id}/days/${day.id}/weights`)
+      .set('Cookie', f.cookie).set('x-csrf-token', f.csrf)
+      .send({ changes: [{ id: day.exercises[0]!.id, weekNumber: 1, weightKg: '50', previousWeightKg: null }] })
+      .expect(200);
+    const readWeights = () => prisma.salaRoutineWeight.findMany({ where: { routineId: current.id }, orderBy: { id: 'asc' } });
+    const readSnapshots = () => prisma.salaTrainingRecordExercise.findMany({ where: { recordId: saved.id }, orderBy: { position: 'asc' } });
+    const weights = await readWeights(), snapshots = await readSnapshots();
+    expect(weights[0]?.weightKg?.toString()).toBe('50');
+    for (const exercise of snapshots) expect(exercise).not.toHaveProperty('youtubeVideoUrl');
+
+    async function expectVideo(url: string | null) {
+      const { data } = (await getContext(f.cookie)).body;
+      expect(data.routines.map((routine: { id: string }) => routine.id)).toEqual([current.id, future.id]);
+      expect(data.routines[0].days[0].exercises.map((exercise: { youtubeVideoUrl: string | null }) => exercise.youtubeVideoUrl))
+        .toEqual([url, null, url]);
+      expect(data.routines[1].days[0].exercises[0].youtubeVideoUrl).toBe(url);
+      expect(data.routine).toMatchObject({ id: current.id, days: [{ exercises: [
+        { id: day.exercises[0]!.id, youtubeVideoUrl: url, lastWeightKg: '32.5' },
+        { id: day.exercises[1]!.id, youtubeVideoUrl: null },
+        { id: day.exercises[2]!.id, youtubeVideoUrl: url },
+      ] }] });
+    }
+    await expectVideo(firstUrl);
+    await request(app.getHttpServer()).get(path).expect(401);
+    const otherContext = (await getContext(other.cookie)).body.data;
+    expect(otherContext.routines.map((routine: { id: string }) => routine.id)).toEqual([other.routine.id]);
+    expect(otherContext.routine.id).toBe(other.routine.id);
+    await request(app.getHttpServer()).get(path).set('Cookie', other.cookie).query({ personId: f.person.id }).expect(400);
+
+    await sala.updateExerciseDefinition(f.a.id, { name: f.a.name, youtubeVideoUrl: 'https://youtu.be/XY_zA-67890' });
+    await expectVideo(nextUrl);
+    await sala.updateExerciseDefinition(f.a.id, { name: f.a.name, youtubeVideoUrl: null });
+    await expectVideo(null);
+    expect(await readWeights()).toEqual(weights);
+    expect(await readSnapshots()).toEqual(snapshots);
+
+    await prisma.portalCredential.update({ where: { personId: f.person.id }, data: { mustChangePin: true } });
+    await request(app.getHttpServer()).get(path).set('Cookie', f.cookie).expect(403);
+  });
+
   it('stores distinct decimal/null/zero weights and immutable prescriptions without changing Sala operations', async () => {
     const f = await fixture();
     const before = await Promise.all([prisma.salaOccurrence.findMany(), prisma.oneOffReservation.findMany(), prisma.fixedSalaBooking.findMany(), prisma.salaPayment.findMany(), prisma.salaParticipation.findUnique({ where: { id: f.participation.id } }), prisma.salaConfiguration.findMany()]);

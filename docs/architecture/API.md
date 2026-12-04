@@ -2554,6 +2554,13 @@ caso `validity` es `null` y las listas de turnos y reemplazos están vacías.
 La rutina, el registro de pesos y el historial se consultan con la sesión
 habitual del Portal y sus controles de PIN y declaración de salud.
 
+`GET /api/portal/sala/training-context` expone el `youtubeVideoUrl` actual del
+catálogo en los ejercicios de `routines` y de `routine` (campo opcional en
+OpenAPI, con valor `null` si el ejercicio no tiene video). En «Mi rutina», el
+alumno puede reproducir videos de YouTube y Shorts dentro del Portal y continuar
+cargando sus pesos al cerrar el reproductor. Los contratos de guardado de pesos
+e historial conservan sus campos.
+
 ---
 
 # 132. Principios finales

@@ -61,7 +61,7 @@ export class TrainingRecordService {
       ...[...otherVersions.values()].flatMap(group => routinePresentation(group, today)
         .filter(routine => routine.onlineStudentId === secondaryOnlineStudentId || routine.effectiveFrom <= today)
         .map(routine => ({ ...routine, status: routine.effectiveFrom > today ? 'SCHEDULED' as const : 'HISTORICAL' as const }))),
-    ].map(routine => ({ id: routine.id, ...(routine.onlineStudentId ? { onlineStudentId: routine.onlineStudentId } : {}), version: routine.version, status: routine.status, createdOn: trainingOperationalDate(routine.createdAt), effectiveFrom: routine.effectiveFrom, effectiveUntil: routine.effectiveUntil, days: routine.days.map(day => ({ id: day.id, name: day.name, position: day.position, exercises: day.exercises.map(exercise => ({ ...this.snapshot(exercise), id: exercise.id })) })) }));
+    ].map(routine => ({ id: routine.id, ...(routine.onlineStudentId ? { onlineStudentId: routine.onlineStudentId } : {}), version: routine.version, status: routine.status, createdOn: trainingOperationalDate(routine.createdAt), effectiveFrom: routine.effectiveFrom, effectiveUntil: routine.effectiveUntil, days: routine.days.map(day => ({ id: day.id, name: day.name, position: day.position, exercises: day.exercises.map(exercise => ({ ...this.snapshot(exercise), id: exercise.id, youtubeVideoUrl: exercise.exerciseDefinition.youtubeVideoUrl ?? null })) })) }));
     const routine = routineForDate(currentVersions, today);
     if (!routine) return { today, routine: null, routines };
     const ids = [...new Set(routine.days.flatMap(day => day.exercises.map(exercise => exercise.exerciseDefinitionId)))];
@@ -75,7 +75,7 @@ export class TrainingRecordService {
       const entry = entries[0];
       return [exerciseDefinitionId, entry?.weightKg?.toString() ?? null] as const;
     })));
-    return { today, routines, routine: { id: routine.id, createdOn: trainingOperationalDate(routine.createdAt), effectiveFrom: routine.effectiveFrom.toISOString().slice(0, 10), days: routine.days.map(day => ({ id: day.id, name: day.name, position: day.position, exercises: day.exercises.map(exercise => ({ ...this.snapshot(exercise), id: exercise.id, lastWeightKg: latest.get(exercise.exerciseDefinitionId) ?? null })) })) } };
+    return { today, routines, routine: { id: routine.id, createdOn: trainingOperationalDate(routine.createdAt), effectiveFrom: routine.effectiveFrom.toISOString().slice(0, 10), days: routine.days.map(day => ({ id: day.id, name: day.name, position: day.position, exercises: day.exercises.map(exercise => ({ ...this.snapshot(exercise), id: exercise.id, youtubeVideoUrl: exercise.exerciseDefinition.youtubeVideoUrl ?? null, lastWeightKg: latest.get(exercise.exerciseDefinitionId) ?? null })) })) } };
   }
   async list(personId: string, query: TrainingRecordQueryDto, routine?: Prisma.RoutineWhereInput) {
     const { page, pageSize } = query;

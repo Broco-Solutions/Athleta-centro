@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiExtraModels, ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import { ArrayMinSize, ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsDateString, IsInt, IsOptional, IsUUID, Matches, Max, Min, ValidateNested } from 'class-validator';
 
@@ -110,7 +110,12 @@ export class TrainingRecordListEnvelopeDto {
   @ApiProperty({ type: () => [TrainingRecordSummaryDto] }) data!: TrainingRecordSummaryDto[];
   @ApiProperty({ type: () => TrainingPageMetaDto }) meta!: TrainingPageMetaDto;
 }
-export class TrainingContextExerciseDto extends TrainingExerciseSnapshotDto {
+export class TrainingRoutineExerciseDto extends TrainingExerciseSnapshotDto {
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'Enlace explicativo actual del catálogo' })
+  youtubeVideoUrl?: string | null;
+}
+
+export class TrainingContextExerciseDto extends TrainingRoutineExerciseDto {
   @ApiProperty({ type: String, nullable: true }) lastWeightKg!: string | null;
 }
 export class TrainingContextDayDto {
@@ -129,7 +134,7 @@ export class TrainingRoutineDayDto {
   @ApiProperty({ type: String }) id!: string;
   @ApiProperty({ type: String, nullable: true }) name!: string | null;
   @ApiProperty({ type: Number }) position!: number;
-  @ApiProperty({ type: () => [TrainingExerciseSnapshotDto] }) exercises!: TrainingExerciseSnapshotDto[];
+  @ApiProperty({ type: () => [TrainingRoutineExerciseDto] }) exercises!: TrainingRoutineExerciseDto[];
 }
 export class TrainingRoutineVersionDto {
   @ApiProperty({ type: String }) id!: string;
@@ -146,4 +151,6 @@ export class TrainingContextDto {
   @ApiProperty({ type: String, format: 'date' }) today!: string;
   @ApiProperty({ type: () => TrainingContextRoutineDto, nullable: true }) routine!: TrainingContextRoutineDto | null;
 }
+// Keep the snapshot schema exported for existing generated-client consumers.
+@ApiExtraModels(TrainingExerciseSnapshotDto)
 export class TrainingContextEnvelopeDto { @ApiProperty({ type: () => TrainingContextDto }) data!: TrainingContextDto; }

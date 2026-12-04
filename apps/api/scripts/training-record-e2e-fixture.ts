@@ -35,7 +35,11 @@ async function main(): Promise<void> {
   const email = `${suffix}@training.test`;
   const dni = String(Math.floor(10000000 + Math.random() * 80000000));
   const professor = await prisma.internalUser.create({ data: { firstName: 'Profesor', lastName: 'TrainingRecordE2E', email, normalizedEmail: email, roles: { create: { role: 'PROFESSOR' } }, credential: { create: { passwordHash: await argon2.hash('Synthetic-test-password1!'), mustChangePassword: false } } } });
-  const exercise = await prisma.exerciseDefinition.create({ data: { name: `Press sintético ${suffix}` } });
+  const video = process.argv[2] === 'video';
+  const exercise = await prisma.exerciseDefinition.create({ data: {
+    name: video ? 'Sentadilla unilateral con apoyo y descenso controlado' : `Press sintético ${suffix}`,
+    ...(video ? { youtubeVideoUrl: 'https://www.youtube.com/watch?v=Ab_cD-12345' } : {}),
+  } });
   if (process.argv[2] === 'online') {
     process.stdout.write(JSON.stringify({ personId: '', professorId: professor.id, planId: '', exerciseId: exercise.id, exerciseName: exercise.name, dni, email }));
     return;

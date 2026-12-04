@@ -1,5 +1,5 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
@@ -8,6 +8,7 @@ import PortalRoutine from './page';
 vi.mock('next/navigation', () => ({ usePathname: () => '/portal/sala/rutina' }));
 const base = 'http://localhost:3000/api/portal';
 const exercise = { id: 'e1', exerciseDefinitionId: 'press', exerciseName: 'Press', position: 1, blockPosition: null, series: '4', repetitions: '10', duration: null, load: '30', rest: '60 s', notes: 'Controlado' };
+const shortUrl = 'https://www.youtube.com/shorts/Ab_cD-12345';
 function routine(n: number, effectiveFrom: string): TrainingRoutineVersionDto {
   return { id: `r${n}`, version: n, status: n === 1 ? 'ACTIVE' : 'SCHEDULED', createdOn: '2026-01-01', effectiveFrom, effectiveUntil: null, days: [{ id: `d${n}`, name: `Fuerza ${n}`, position: 1, exercises: [{ ...exercise, id: `e${n}`, exerciseName: n === 1 ? 'Press' : 'Remo' }] }, { id: `extra${n}`, name: `Movilidad ${n}`, position: 2, exercises: [{ ...exercise, id: `extra-e${n}` }] }] };
 }
@@ -22,6 +23,8 @@ function renderRoutine(client = new QueryClient({ defaultOptions: { queries: { r
   render(<QueryClientProvider client={client}><PortalRoutine/></QueryClientProvider>); return client;
 }
 beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+  HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
   globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => nativeFetch(typeof input === 'string' && input.startsWith('/') ? new URL(input, 'http://localhost:3000') : input, init)) as typeof fetch;
   server.listen({ onUnhandledRequest: 'error' });
 });
@@ -56,6 +59,108 @@ beforeEach(() => {
 afterEach(() => { cleanup(); server.resetHandlers(); vi.restoreAllMocks(); });
 afterAll(() => { server.close(); globalThis.fetch = nativeFetch; });
 async function open(name = 'Press') { fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${name}`) })); }
+
+it('loads only valid videos on demand from independent buttons on collapsed cards', async () => {
+  routines[0]!.days[0]!.exercises = [
+    { ...exercise, youtubeVideoUrl: shortUrl },
+    ...[undefined, null, '', 'https://invalid.test/shorts/Ab_cD-12345'].map((url, index) => ({
+      ...exercise, id: `invalid-${index}`, exerciseName: `Ejercicio ${index}`, position: index + 2,
+      ...(url === undefined ? {} : { youtubeVideoUrl: url }),
+    })),
+  ];
+  renderRoutine();
+  const video = await screen.findByRole('button', { name: 'Ver video de Press' });
+  const card = screen.getByRole('button', { name: /^Press/ });
+  expect(screen.getAllByRole('button', { name: /^Ver video/ })).toEqual([video]);
+  expect(video).toHaveAttribute('type', 'button');
+  expect(card).not.toContainElement(video);
+  expect(document.querySelectorAll('iframe')).toHaveLength(0);
+  const submit = vi.fn();
+  video.closest('form')!.addEventListener('submit', submit);
+  fireEvent.click(video);
+  expect(card).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  const dialog = screen.getByRole('dialog', { name: 'Press' });
+  expect(document.querySelectorAll('iframe')).toHaveLength(1);
+  const player = within(dialog).getByTitle('Video de YouTube de Press');
+  expect(player).toHaveAttribute('src', 'https://www.youtube-nocookie.com/embed/Ab_cD-12345');
+  expect(player).toHaveAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+  expect(player).toHaveAttribute('allowfullscreen');
+  expect(within(dialog).getByText('Si el video no se reproduce, consultá con tu profesor.')).toBeVisible();
+  fireEvent(dialog, new Event('cancel', { cancelable: true }));
+  expect(document.querySelectorAll('iframe')).toHaveLength(0);
+  expect(video).toHaveFocus();
+  expect(card).toHaveAttribute('aria-expanded', 'false');
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it('keeps the saved weight and the exact draft values through video open and close until the student saves', async () => {
+  routines[0]!.days[0]!.exercises[0]!.youtubeVideoUrl = shortUrl;
+  records.set('r1:d1', [{ id: 'e1', exerciseName: 'Press', retired: false, weights: [null, null, '42.5', null] }]);
+  const confirm = vi.spyOn(window, 'confirm');
+  renderRoutine();
+  await open();
+  fireEvent.change(screen.getByLabelText(/Semana 1/), { target: { value: '50' } });
+  fireEvent.change(screen.getByLabelText(/Semana 2/), { target: { value: '55' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Ver video de Press' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Cerrar video' }));
+
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(document.querySelectorAll('iframe')).toHaveLength(0);
+  expect(screen.getByRole('button', { name: /^Press/ })).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getAllByRole('textbox').map(input => (input as HTMLInputElement).value)).toEqual(['50', '55', '42,5', '']);
+  expect(saves).toHaveLength(0);
+  expect(confirm).not.toHaveBeenCalled();
+  fireEvent.click(screen.getAllByRole('button', { name: 'Guardar pesos' })[0]!);
+  await screen.findByText('Pesos guardados correctamente.');
+  expect(saves).toEqual([{ changes: [
+    { id: 'e1', weekNumber: 1, weightKg: '50', previousWeightKg: null },
+    { id: 'e1', weekNumber: 2, weightKg: '55', previousWeightKg: null },
+  ] }]);
+  expect(screen.getAllByRole('textbox').map(input => (input as HTMLInputElement).value)).toEqual(['50', '55', '42,5', '']);
+});
+
+it('offers videos for warm-up and grouped exercises on a future read-only routine', async () => {
+  const future = { ...routine(2, '2026-12-01'), onlineStudentId: 'online-1' };
+  future.days[0]!.exercises = [
+    { ...exercise, id: 'warm-up', exerciseName: 'Entrada con movilidad', blockPosition: 0, youtubeVideoUrl: shortUrl },
+    { ...exercise, id: 'grouped', exerciseName: 'Remo agrupado', position: 2, blockPosition: 1, youtubeVideoUrl: 'https://youtu.be/XY_zA-67890' },
+  ];
+  routines.push(future);
+  renderRoutine();
+  await screen.findByRole('heading', { name: 'Fuerza 1' });
+  fireEvent.click(screen.getByRole('button', { name: 'Mes siguiente' }));
+  await screen.findByRole('heading', { name: 'Entrada en calor' });
+  fireEvent.click(screen.getByRole('button', { name: 'Ver video de Entrada con movilidad' }));
+  expect(screen.getByRole('dialog', { name: 'Entrada con movilidad' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Cerrar reproductor' }));
+  await open('Remo agrupado');
+  expect(screen.getAllByRole('textbox').every(input => input.hasAttribute('readonly'))).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Ver video de Remo agrupado' }));
+  expect(screen.getByRole('dialog', { name: 'Remo agrupado' })).toBeVisible();
+  expect(screen.getByTitle('Video de YouTube de Remo agrupado')).toHaveAttribute('src', 'https://www.youtube-nocookie.com/embed/XY_zA-67890');
+  expect(document.querySelectorAll('iframe')).toHaveLength(1);
+});
+
+it('closes a stale player after a normal context refresh and uses the latest link on reopening', async () => {
+  const entry = routines[0]!.days[0]!.exercises[0]!;
+  entry.youtubeVideoUrl = shortUrl;
+  const client = renderRoutine();
+  const video = await screen.findByRole('button', { name: 'Ver video de Press' });
+  fireEvent.click(video);
+  entry.youtubeVideoUrl = 'https://youtu.be/XY_zA-67890';
+  await act(() => client.invalidateQueries({ queryKey: ['portal', 'training-context'] }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(video).toHaveFocus();
+  fireEvent.click(video);
+  expect(screen.getByTitle('Video de YouTube de Press')).toHaveAttribute('src', 'https://www.youtube-nocookie.com/embed/XY_zA-67890');
+  entry.youtubeVideoUrl = null;
+  await act(() => client.invalidateQueries({ queryKey: ['portal', 'training-context'] }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(screen.queryByRole('button', { name: 'Ver video de Press' })).not.toBeInTheDocument();
+  expect(document.querySelectorAll('iframe')).toHaveLength(0);
+});
+
 it('has a single routine without period selector and four initially empty fields per exercise', async () => {
   renderRoutine(); await screen.findByRole('heading', { name: 'Fuerza 1' });
   expect(screen.queryByRole('region', { name: 'Períodos de rutina' })).not.toBeInTheDocument();
@@ -141,11 +246,15 @@ it('shows an empty assigned day without an empty weights form', async () => {
 it('shows the existing empty message during a retirement gap and keeps the historical month available', async () => {
   today = '2026-11-13';
   routines = [{ ...routine(1, '2026-10-01'), status: 'HISTORICAL', effectiveUntil: '2026-11-13' }, routine(2, '2026-12-01')];
+  routines[0]!.days[0]!.exercises[0]!.youtubeVideoUrl = shortUrl;
   renderRoutine();
   expect(await screen.findByText('No hay una rutina vigente para este período.')).toBeInTheDocument();
   expect(screen.queryByText(/Período vigente/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Mes anterior' }));
   expect(await screen.findByRole('heading', { name: 'Fuerza 1' })).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole('button', { name: 'Ver video de Press' }));
+  expect(screen.getByRole('dialog', { name: 'Press' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Cerrar video' }));
   fireEvent.click(screen.getByRole('button', { name: 'Volver al mes actual' }));
   expect(await screen.findByText('No hay una rutina vigente para este período.')).toBeInTheDocument();
 });

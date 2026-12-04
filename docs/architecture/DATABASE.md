@@ -2510,9 +2510,10 @@ permanece pendiente.
 
 `ExerciseDefinition.youtubeVideoUrl` guarda un enlace opcional en
 `exercise_definitions.youtube_video_url` (`VARCHAR(500)`, nullable). Es la fuente
-de verdad para el catálogo y para una futura reutilización en el Portal. Las
-rutinas y rutinas preestablecidas conservan sus referencias por
-`exerciseDefinitionId`.
+de verdad para el catálogo y para «Mi rutina» en el Portal. La consulta del
+Portal lee el enlace actual por `exerciseDefinitionId`. Las rutinas y rutinas
+preestablecidas conservan sus referencias. Los registros de pesos y snapshots
+de entrenamiento se guardan independientemente del enlace.
 
 La migración `20261202161140_exercise_youtube_video` agrega únicamente esa
 columna. Los ejercicios existentes conservan sus datos y el enlace queda en

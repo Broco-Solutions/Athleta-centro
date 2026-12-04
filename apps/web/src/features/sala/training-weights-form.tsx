@@ -4,9 +4,11 @@ import { groupRoutineBlocks, isGroupedDay, routineBlockTitle, formatRoutineRepet
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { ChevronDown, ChevronUp } from 'lucide-react';
+import { ChevronDown, ChevronUp, PlayCircle } from 'lucide-react';
 import { Button } from '@athleta/ui';
-import type { RoutineExerciseWeightsDto, RoutineWeightChangeDto, TrainingExerciseSnapshotDto, TrainingContextExerciseDto, TrainingRecordExerciseDto, TrainingWeightDto } from '@athleta/api-client';
+import { extractYouTubeVideoId } from '@athleta/contracts/youtube-video';
+import type { RoutineExerciseWeightsDto, RoutineWeightChangeDto, TrainingExerciseSnapshotDto, TrainingContextExerciseDto, TrainingRecordExerciseDto, TrainingRoutineExerciseDto, TrainingWeightDto } from '@athleta/api-client';
+import { ExerciseVideoDialog } from './exercise-video-dialog';
 import { trainingWeight } from './training-record-api';
 
 const weightSchema = (correction: boolean) => z.object({ weights: z.array(z.string().trim().refine(value => value === '' || /^\d{1,35}(?:[.,]\d{1,30})?$/.test(value), 'Ingresá un peso válido, sin valores negativos.')) }).refine(value => correction || value.weights.some(weight => weight !== ''), { message: 'Informá al menos un peso para guardar el entrenamiento.', path: ['weights'] });
@@ -72,7 +74,7 @@ function routineFormValues(exercises: TrainingExerciseSnapshotDto[], rows: Routi
 }
 
 export function RoutineTrainingWeightsForm({ exercises, rows, onSave, pending, editable, saved, onDirtyChange, children }: {
-  exercises: TrainingExerciseSnapshotDto[];
+  exercises: TrainingRoutineExerciseDto[];
   rows: RoutineExerciseWeightsDto[];
   onSave: (changes: RoutineWeightChangeDto[]) => Promise<RoutineExerciseWeightsDto[]>;
   pending: boolean; editable: boolean; saved: boolean; onDirtyChange: (dirty: boolean) => void; children?: React.ReactNode;
@@ -80,6 +82,7 @@ export function RoutineTrainingWeightsForm({ exercises, rows, onSave, pending, e
   const prefix = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const [open, setOpen] = useState<string[]>([]);
+  const [video, setVideo] = useState<{ exerciseId: string; url: string; id: string; trigger: HTMLButtonElement } | null>(null);
   const [keyboardInset, setKeyboardInset] = useState(0);
   const incoming = useMemo(() => routineFormValues(exercises, rows), [exercises, rows]);
   const baseline = useRef(incoming);
@@ -103,7 +106,11 @@ export function RoutineTrainingWeightsForm({ exercises, rows, onSave, pending, e
   }, []);
   const busy = pending || isSubmitting;
   const blocks = isGroupedDay(exercises) ? groupRoutineBlocks(exercises) : [];
-  return <form ref={formRef} noValidate className="min-w-0 space-y-4" onSubmit={handleSubmit(async values => {
+  const videoExercise = video && exercises.find(exercise => exercise.id === video.exerciseId && exercise.youtubeVideoUrl === video.url);
+  // A refreshed link invalidates the selection without resetting the form.
+  if (video && !videoExercise) setVideo(null);
+
+  return <><form ref={formRef} noValidate className="min-w-0 space-y-4" onSubmit={handleSubmit(async values => {
     if (!editable) return;
     const normalize = (weight: string) => weight === '' ? null : weight.replace(',', '.');
     const changes = exercises.flatMap((exercise, index) => values.weights[index]!.flatMap((value, week) => {
@@ -122,10 +129,24 @@ export function RoutineTrainingWeightsForm({ exercises, rows, onSave, pending, e
       const expanded = open.includes(exercise.id);
       const panel = `${prefix}-${index}`;
       const block = blocks.find(b => b.exercises.includes(exercise));
+      const videoUrl = exercise.youtubeVideoUrl;
+      const videoId = videoUrl ? extractYouTubeVideoId(videoUrl) : null;
       return <React.Fragment key={exercise.id}>{block && block.position !== null && block.exercises[0] === exercise ? <h3 className="pt-3 font-semibold">{routineBlockTitle(block)}</h3> : null}<article className="min-w-0 overflow-hidden rounded-md border bg-white">
-        <h3><button type="button" aria-expanded={expanded} aria-controls={panel} className="flex min-h-16 w-full items-start justify-between gap-3 p-4 text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" onClick={() => setOpen(current => expanded ? current.filter(id => id !== exercise.id) : [...current, exercise.id])}>
-          <span className="min-w-0 break-words"><span className="block font-semibold">{exercise.exerciseName}</span><span className="mt-1 block text-sm text-muted-foreground">{[exercise.series && `${exercise.series} series`, exercise.repetitions && `${exercise.repetitions} rep.`, exercise.duration && `Tiempo ${formatRoutineDuration(exercise.duration)}`, exercise.load && `Carga ${formatRoutineLoad(exercise.load)}`, exercise.rest && `Descanso ${exercise.rest}`].filter(Boolean).join(' · ')}</span>{errors.weights?.[index] ? <span className="block text-sm text-red-700">Revisá los pesos ingresados</span> : null}</span>{expanded ? <ChevronUp size={20} className="shrink-0" aria-hidden="true"/> : <ChevronDown size={20} className="shrink-0" aria-hidden="true"/>}
-        </button></h3>
+        <div className="flex items-start">
+          <h3 className="min-w-0 flex-1"><button type="button" aria-expanded={expanded} aria-controls={panel} className="flex min-h-16 w-full items-start justify-between gap-3 p-4 text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" onClick={() => setOpen(current => expanded ? current.filter(id => id !== exercise.id) : [...current, exercise.id])}>
+            <span className="min-w-0 break-words"><span className="block font-semibold">{exercise.exerciseName}</span><span className="mt-1 block text-sm text-muted-foreground">{[exercise.series && `${exercise.series} series`, exercise.repetitions && `${exercise.repetitions} rep.`, exercise.duration && `Tiempo ${formatRoutineDuration(exercise.duration)}`, exercise.load && `Carga ${formatRoutineLoad(exercise.load)}`, exercise.rest && `Descanso ${exercise.rest}`].filter(Boolean).join(' · ')}</span>{errors.weights?.[index] ? <span className="block text-sm text-red-700">Revisá los pesos ingresados</span> : null}</span>{expanded ? <ChevronUp size={20} className="shrink-0" aria-hidden="true"/> : <ChevronDown size={20} className="shrink-0" aria-hidden="true"/>}
+          </button></h3>
+          {videoUrl && videoId ? <Button
+            type="button"
+            variant="secondary"
+            className="my-2.5 mr-3 min-h-11 shrink-0 gap-1.5 px-2.5"
+            aria-label={`Ver video de ${exercise.exerciseName}`}
+            aria-haspopup="dialog"
+            onClick={event => setVideo({ exerciseId: exercise.id, url: videoUrl, id: videoId, trigger: event.currentTarget })}
+          >
+            <PlayCircle size={16} aria-hidden="true" />Ver video
+          </Button> : null}
+        </div>
         <div id={panel} hidden={!expanded} className="space-y-3 px-4 pb-4">{exercise.notes ? <p className="text-sm">{exercise.notes}</p> : null}<h4 className="text-sm font-medium">Registro de pesos</h4>{Array.from({ length: 4 }, (_, week) => {
           const id = `${panel}-week-${week}`; const error = errors.weights?.[index]?.[week];
           return <div key={week} className="border-t pt-3"><div className="flex min-w-0 items-center justify-between gap-3"><label htmlFor={id} className="shrink-0 text-sm">Semana {week + 1}<span className="sr-only"> — {exercise.exerciseName}, ejercicio {index + 1}</span></label><div className="flex min-w-0 items-center gap-2"><input {...register(`weights.${index}.${week}`)} id={id} readOnly={!editable} onFocus={event => event.currentTarget.scrollIntoView?.({ block: 'center', behavior: 'instant' })} type="text" inputMode="decimal" autoComplete="off" aria-invalid={Boolean(error)} aria-describedby={error ? `${id}-error` : undefined} className="min-h-11 w-28 scroll-mb-44 min-w-0 rounded-md border bg-white px-3 text-right text-base tabular-nums focus:outline-none focus:ring-2 focus:ring-ring sm:w-36"/><span className="text-sm text-muted-foreground">kg</span></div></div>{error ? <p id={`${id}-error`} role="alert" className="mt-1 text-sm text-red-700">{error.message}</p> : null}</div>;
@@ -136,5 +157,7 @@ export function RoutineTrainingWeightsForm({ exercises, rows, onSave, pending, e
     {children}
     {editable ? <div className="hidden sm:block"><Button type="submit" disabled={busy || !isDirty || !exercises.length}>{busy ? 'Guardando…' : 'Guardar pesos'}</Button></div> : null}
     {editable && isDirty ? <div className="fixed inset-x-0 z-30 mx-auto max-w-3xl border-t bg-white p-3 sm:hidden" style={{ bottom: keyboardInset > 0 ? `${keyboardInset}px` : 'calc(5rem + env(safe-area-inset-bottom))' }}><Button type="submit" className="min-h-11 w-full" disabled={busy}>{busy ? 'Guardando…' : 'Guardar pesos'}</Button></div> : null}
-  </form>;
+  </form>
+    {video && videoExercise ? <ExerciseVideoDialog exerciseName={videoExercise.exerciseName} videoId={video.id} trigger={video.trigger} onClose={() => setVideo(null)} /> : null}
+  </>;
 }
